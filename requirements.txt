@@ -1,0 +1,5 @@
+fastapi>=0.110
+uvicorn[standard]>=0.27
+pyytlounge>=3.6
+aiohttp>=3.9
+yt-dlp>=2025.1.1

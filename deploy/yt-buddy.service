@@ -1,0 +1,25 @@
+# systemd unit for YT Buddy on a Linux box or Proxmox LXC (deploy/setup-updater.sh installs it).
+# Your own settings (port, the name the TV shows) go in /opt/yt-buddy/env, which updates never overwrite:
+#   YTBUDDY_PORT=8090
+#   YTBUDDY_NAME=YT Buddy
+# Logs:  journalctl -u yt-buddy -f
+[Unit]
+Description=YT Buddy (web remote for youtube.com/tv)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ytbuddy
+WorkingDirectory=/opt/yt-buddy-src
+Environment=YTBUDDY_PORT=8090
+Environment=YTBUDDY_DATA=/opt/yt-buddy/data
+# Where the app asks the updater (yt-buddy-updater, as root) to check or update: ⚙ → Updates
+Environment=YTBUDDY_UPDATE_DIR=/opt/yt-buddy/update
+Environment=YTBUDDY_VERSION_FILE=/opt/yt-buddy/version
+EnvironmentFile=-/opt/yt-buddy/env
+ExecStart=/opt/yt-buddy/venv/bin/uvicorn app.main:app --host 0.0.0.0 --port ${YTBUDDY_PORT}
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

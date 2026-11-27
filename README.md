@@ -1,0 +1,85 @@
+# YT Buddy
+
+A phone-friendly web remote for a `youtube.com/tv` tab, such as a media center playing YouTube around the house.
+It pairs over YouTube's Lounge API (the protocol behind "Link with TV code"), so the TV page treats it like a phone,
+and it's a lot nicer to browse with than the YouTube app.
+
+- **Search** with filters (past hour / 24 hours / 2 days / week / month), sorting (newest, most viewed) and length
+- **Channels**: tap any channel name for its latest videos, with **Play all** / **Queue all**
+- **Subs**: save channels (☆) and get one combined "latest uploads" feed, with a Hide Shorts toggle
+- **History** of everything that plays on the TV, even videos started from the phone app
+- **Remote**: play/pause, next/previous, seek, volume, play a pasted link, D-pad for the TV interface
+- **Updates itself** from GitHub: ⚙ → Updates (it also checks once a day and shows **↑ Update** when there's something new)
+
+No API key: search uses YouTube's own web endpoints, with yt-dlp as a fallback.
+
+## Install
+
+**Into an existing Debian/Ubuntu LXC** (run on the Proxmox host, swap in your container id):
+
+    pct exec 114 -- bash -c "apt-get update -qq && apt-get install -y -qq curl && curl -fsSL https://raw.githubusercontent.com/jasondoss/yt-buddy/main/deploy/install.sh | bash"
+
+If the container has the older tarball version (`/opt/ytremote`), the installer moves its pairing, saved channels
+and history over, turns the old service off and keeps the old folder as `/opt/ytremote.old`.
+
+**Into a brand-new LXC** (run on the Proxmox host; makes a small Debian container and installs into it):
+
+    curl -fsSL https://raw.githubusercontent.com/jasondoss/yt-buddy/main/deploy/proxmox-install.sh -o proxmox-install.sh
+    bash proxmox-install.sh        # CTID=, IP=, GW=, YTBUDDY_PORT= ... to choose up front
+
+Then open `http://<container-ip>:8090` on your phone.
+
+## Pair (one time)
+1. On the media center's youtube.com/tv tab: Settings → **Link with TV code**
+2. Type the code into YT Buddy → Connect
+
+The pairing is saved and survives reboots. If the TV tab closes, YT Buddy keeps retrying and reconnects when it's back.
+
+## Updating
+- **From the app:** ⚙ → Updates → **Update now**. It pulls from GitHub, refreshes packages and restarts (under a minute);
+  the page reloads itself when it's back. Your data isn't touched.
+- **From the Proxmox host:** `pct exec <ctid> -- /usr/local/bin/yt-buddy-update`
+
+How it works: the app (running as the unprivileged `ytbuddy` user) only drops a request file in
+`/opt/yt-buddy/update/`. A small root service, `yt-buddy-updater` (started by a systemd path unit, plus a daily timer),
+does the `git fetch`, and on request runs `yt-buddy-update`. If a package install fails, it rolls back to the commit
+it was on.
+
+## Where things live (in the container)
+| Path | What |
+|---|---|
+| `/opt/yt-buddy-src` | this repo (git checkout the app runs from) |
+| `/opt/yt-buddy/venv` | Python packages |
+| `/opt/yt-buddy/data` | pairing, saved channels, history (`auth.json`, `favorites.json`, `history.json`) |
+| `/opt/yt-buddy/env` | your settings: `YTBUDDY_PORT`, `YTBUDDY_NAME` (what the TV shows). Updates never overwrite it |
+| `/opt/yt-buddy/update` | updater request/status files |
+
+After editing `env`: `systemctl restart yt-buddy`. Logs: `journalctl -u yt-buddy -f`.
+
+## Run locally (dev)
+
+    python3 -m venv .venv && . .venv/bin/activate
+    pip install -r requirements.txt
+    uvicorn app.main:app --host 0.0.0.0 --port 8090 --reload
+
+## API (handy for Home Assistant)
+| Method | Path | Body |
+|---|---|---|
+| GET | /api/status | – |
+| POST | /api/pair | `{"code": "123456789012"}` |
+| POST | /api/cmd/{play,pause,toggle,next,previous,skip_ad} | – |
+| POST | /api/seek | `{"seconds": 90}` |
+| POST | /api/volume | `{"volume": 40}` |
+| POST | /api/video | `{"url": "<link or id>", "queue": false}` |
+| POST | /api/dpad | `{"key": "UP\|DOWN\|LEFT\|RIGHT\|ENTER\|BACK"}` |
+| GET | /api/search?q=…&time=hour\|day\|2days\|week\|month&sort=newest\|views&length=short\|medium\|long&next=<token> | – |
+| GET | /api/channel/{UC…id} | – (latest ~15 videos) |
+| GET | /api/resolve?url=@handle | – |
+| GET / POST | /api/favorites | `{"id": "UC…", "name": "…"}` |
+| DELETE | /api/favorites/{id} | – |
+| GET | /api/feed[?refresh=true] | – (newest uploads from saved channels) |
+| GET / DELETE | /api/history | – |
+| DELETE | /api/history/{played_at} | – |
+| GET | /api/update | – (version + updater status) |
+| POST | /api/update/{check,update} | – |
+| POST | /api/reconnect, /api/unpair | – |

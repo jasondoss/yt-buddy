@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# YT Buddy's updater, run by systemd as root: when the app asks (it writes /opt/yt-buddy/update/request: "check" or
+# "update") and once a day. Checks GitHub for newer commits; on "update", runs yt-buddy-update. Writes what it finds to
+# /opt/yt-buddy/update/status.json for the Updates card, and the last update's output to update.log.
+set -uo pipefail
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" HOME="${HOME:-/root}"
+U=/opt/yt-buddy/update
+SRC=/opt/yt-buddy-src
+mkdir -p "$U"
+req="$({ tr -dc 'a-z' < "$U/request"; } 2>/dev/null || true)"
+rm -f "$U/request"
+[ -n "$req" ] || req=check
+
+j() { local s=${1-}; s=${s//\\/\\\\}; s=${s//\"/\\\"}; s=${s//$'\t'/ }; s=${s//$'\r'/}; s=${s//$'\n'/\\n}; printf '"%s"' "$s"; }
+now() { date -Iseconds; }
+cd "$SRC" || exit 1
+branch="$(git rev-parse --abbrev-ref HEAD)"
+current() { if [ -s /opt/yt-buddy/version ]; then sed -n 1p /opt/yt-buddy/version; else git rev-parse HEAD; fi; }
+
+# status <state> <message> [log tail]
+status() {
+  local cur latest behind commits
+  cur="$(current)"; latest="$(git rev-parse "origin/$branch" 2>/dev/null || echo "$cur")"
+  behind="$(git rev-list --count "$cur..origin/$branch" 2>/dev/null || echo 0)"
+  commits="$(git log --format='%h%x1f%s%x1f%cI' -n 40 "$cur..origin/$branch" 2>/dev/null | while IFS=$'\x1f' read -r h s d; do
+    printf '{"short":%s,"subject":%s,"date":%s},' "$(j "$h")" "$(j "$s")" "$(j "$d")"; done)"
+  {
+    printf '{"state":%s,"message":%s,"at":%s,"checkedAt":%s,"behind":%s,' "$(j "$1")" "$(j "$2")" "$(j "$(now)")" "$(j "${checked:-}")" "${behind:-0}"
+    printf '"current":{"hash":%s,"short":%s,"subject":%s,"date":%s},' "$(j "$cur")" "$(j "$(git log -1 --format=%h "$cur" 2>/dev/null)")" "$(j "$(git log -1 --format=%s "$cur" 2>/dev/null)")" "$(j "$(git log -1 --format=%cI "$cur" 2>/dev/null)")"
+    printf '"latest":{"hash":%s,"short":%s,"subject":%s,"date":%s},' "$(j "$latest")" "$(j "$(git log -1 --format=%h "$latest" 2>/dev/null)")" "$(j "$(git log -1 --format=%s "$latest" 2>/dev/null)")" "$(j "$(git log -1 --format=%cI "$latest" 2>/dev/null)")"
+    printf '"commits":[%s],"log":%s}\n' "${commits%,}" "$(j "${3-}")"
+  } > "$U/status.tmp" && chmod 644 "$U/status.tmp" && mv "$U/status.tmp" "$U/status.json"
+}
+
+checked="$(sed -n 's/.*"checkedAt":"\([^"]*\)".*/\1/p' "$U/status.json" 2>/dev/null)"
+status checking "Checking GitHub…"
+if ! out="$(git fetch -q origin "$branch" 2>&1)"; then status failed "Couldn't reach GitHub" "$out"; exit 0; fi
+checked="$(now)"
+behind="$(git rev-list --count "$(current)..origin/$branch")"
+if [ "$req" != update ] || [ "$behind" = 0 ]; then
+  status idle "$([ "$behind" = 0 ] && echo "Up to date" || echo "$behind new")"; exit 0
+fi
+status updating "Updating (takes under a minute; YT Buddy restarts at the end)…"
+if /usr/local/bin/yt-buddy-update > "$U/update.log" 2>&1; then
+  status idle "Updated to $(git log -1 --format=%h)" "$(tail -n 5 "$U/update.log")"
+else
+  status failed "The update didn't finish; YT Buddy is still on the version before" "$(tail -n 40 "$U/update.log")"
+  systemctl start yt-buddy 2>/dev/null || true
+fi

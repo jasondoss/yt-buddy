@@ -1,0 +1,263 @@
+"""YT Buddy: a web remote for a youtube.com/tv tab."""
+
+import json
+import logging
+import os
+import re
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from typing import Optional
+
+from .lounge import LoungeManager
+from .search import search as yt_search
+from .channels import get_channel, resolve_channel, subs_feed
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+logging.getLogger("pyytlounge").setLevel(logging.WARNING)
+
+STATIC = Path(__file__).resolve().parent / "static"
+mgr = LoungeManager()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    await mgr.start()
+    mgr.resolver = lambda url: resolve_channel(mgr._http, url)
+    yield
+    await mgr.stop()
+
+
+app = FastAPI(title="YT Buddy", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+VID_RE = re.compile(r"(?:v=|youtu\.be/|shorts/|live/|embed/)([A-Za-z0-9_-]{11})")
+
+
+def parse_video_id(text: str) -> str:
+    text = text.strip()
+    if re.fullmatch(r"[A-Za-z0-9_-]{11}", text):
+        return text
+    m = VID_RE.search(text)
+    if not m:
+        raise HTTPException(400, "Couldn't find a video ID in that")
+    return m.group(1)
+
+
+async def run(coro):
+    try:
+        await coro
+    except ConnectionError as e:
+        raise HTTPException(409, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(502, f"TV didn't accept that: {e}")
+    return mgr.status
+
+
+class PairBody(BaseModel):
+    code: str
+
+class SeekBody(BaseModel):
+    seconds: float
+
+class VolumeBody(BaseModel):
+    volume: int
+
+class VideoBody(BaseModel):
+    url: str
+    queue: bool = False
+
+class DpadBody(BaseModel):
+    key: str
+
+
+@app.get("/")
+async def index():
+    return FileResponse(STATIC / "index.html")
+
+
+@app.get("/api/status")
+async def status():
+    return mgr.status
+
+
+@app.post("/api/pair")
+async def pair(b: PairBody):
+    return await run(mgr.pair(b.code))
+
+
+@app.post("/api/unpair")
+async def unpair():
+    return await run(mgr.unpair())
+
+
+@app.post("/api/reconnect")
+async def reconnect():
+    mgr.reconnect()
+    return mgr.status
+
+
+@app.post("/api/cmd/{name}")
+async def cmd(name: str):
+    if name == "toggle":
+        return await run(mgr.toggle())
+    return await run(mgr.command(name))
+
+
+@app.post("/api/seek")
+async def seek(b: SeekBody):
+    return await run(mgr.seek(b.seconds))
+
+
+@app.post("/api/volume")
+async def volume(b: VolumeBody):
+    return await run(mgr.volume(b.volume))
+
+
+@app.post("/api/video")
+async def video(b: VideoBody):
+    vid = parse_video_id(b.url)
+    return await run(mgr.queue_video(vid) if b.queue else mgr.play_video(vid))
+
+
+@app.get("/api/search")
+async def search(q: str = "", next: Optional[str] = None, time: str = "", sort: str = "", length: str = ""):
+    q = q.strip()
+    if not q and not next:
+        raise HTTPException(400, "Type something to search for")
+    try:
+        res = await yt_search(mgr._http, q, next, time=time, sort=sort, length=length)
+    except Exception as e:
+        raise HTTPException(502, f"Search failed: {e}")
+    remember(res["results"])
+    return res
+
+
+def remember(videos: list[dict]) -> None:
+    """Pre-fill titles/channels so "now playing" and history are instant and complete."""
+    for r in videos:
+        mgr.remember(r["id"], title=r.get("title"), author=r.get("channel"), channel_id=r.get("channel_id"))
+
+
+# ---------- channels ----------
+@app.get("/api/channel/{cid}")
+async def channel(cid: str):
+    try:
+        data = await get_channel(mgr._http, cid)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:
+        raise HTTPException(502, f"Couldn't load that channel: {e}")
+    remember(data["videos"])
+    data["favorite"] = cid in mgr.favorites.ids()
+    if data["favorite"]:  # keep saved name/avatar fresh
+        mgr.favorites.add(cid, data["name"], data.get("avatar"))
+    return data
+
+
+@app.get("/api/resolve")
+async def resolve(url: str):
+    cid = await resolve_channel(mgr._http, url)
+    if not cid:
+        raise HTTPException(404, "Couldn't find that channel")
+    return {"id": cid}
+
+
+class FavBody(BaseModel):
+    id: str
+    name: Optional[str] = None
+    avatar: Optional[str] = None
+
+
+@app.get("/api/favorites")
+async def favorites():
+    return mgr.favorites.data
+
+
+@app.post("/api/favorites")
+async def add_favorite(b: FavBody):
+    if not re.fullmatch(r"UC[A-Za-z0-9_-]{22}", b.id):
+        raise HTTPException(400, "Bad channel id")
+    mgr.favorites.add(b.id, b.name, b.avatar)
+    return mgr.favorites.data
+
+
+@app.delete("/api/favorites/{cid}")
+async def remove_favorite(cid: str):
+    mgr.favorites.remove(cid)
+    return mgr.favorites.data
+
+
+@app.get("/api/feed")
+async def feed(refresh: bool = False):
+    res = await subs_feed(mgr._http, mgr.favorites.data, force=refresh)
+    remember(res["videos"])
+    return res
+
+
+# ---------- history ----------
+@app.get("/api/history")
+async def history():
+    return mgr.history.data
+
+
+@app.delete("/api/history")
+async def clear_history():
+    mgr.history.clear()
+    return []
+
+
+@app.delete("/api/history/{played_at}")
+async def remove_history(played_at: float):
+    mgr.history.remove(played_at)
+    return mgr.history.data
+
+
+@app.post("/api/dpad")
+async def dpad(b: DpadBody):
+    return await run(mgr.dpad(b.key))
+
+
+# ---------- updates from the app (the container's yt-buddy-updater does the work, as root) ----------
+# The app only writes a request file (check / update) into YTBUDDY_UPDATE_DIR and reads the status the updater leaves.
+_ud = os.environ.get("YTBUDDY_UPDATE_DIR", "")
+UPDATE_DIR = Path(_ud) if _ud and Path(_ud).is_dir() else None
+VERSION_FILE = Path(os.environ.get("YTBUDDY_VERSION_FILE", "/opt/yt-buddy/version"))
+
+
+def _version() -> Optional[dict]:
+    try:
+        h, short, subject, date = (VERSION_FILE.read_text().splitlines() + [""] * 4)[:4]
+        return {"hash": h, "short": short, "subject": subject, "date": date}
+    except OSError:
+        return None
+
+
+@app.get("/api/update")
+async def update_status():
+    if UPDATE_DIR is None:
+        return {"enabled": False, "version": _version()}
+    try:
+        st = json.loads((UPDATE_DIR / "status.json").read_text())
+    except (OSError, ValueError):
+        st = None
+    return {"enabled": True, "pending": (UPDATE_DIR / "request").exists(), "status": st, "version": _version()}
+
+
+@app.post("/api/update/{what}")
+async def update_request(what: str):
+    if UPDATE_DIR is None:
+        raise HTTPException(400, "Updating from the app needs the container install (deploy/install.sh).")
+    if what not in ("check", "update"):
+        raise HTTPException(404, "Unknown")
+    (UPDATE_DIR / "request").write_text(what)
+    return {"requested": what}

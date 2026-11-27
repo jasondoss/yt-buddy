@@ -1,0 +1,752 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f0f10">
+<title>YT Buddy</title>
+<style>
+  :root {
+    --bg: #0f0f10; --card: #1a1a1d; --line: #2a2a2f; --text: #ececf1; --dim: #9a9aa5;
+    --accent: #ff3b3b; --ok: #3ecf8e; --warn: #f5b942;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 520px; margin: 0 auto; padding: 16px 16px 40px; }
+  header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+  h1 { font-size: 18px; margin: 0; letter-spacing: .2px; }
+  h1 span { color: var(--accent); }
+  .pill { font-size: 12px; padding: 4px 10px; border-radius: 99px; background: var(--card);
+    border: 1px solid var(--line); color: var(--dim); display: flex; gap: 6px; align-items: center; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); }
+  .pill.on .dot { background: var(--ok); } .pill.wait .dot { background: var(--warn); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-bottom: 14px; }
+  .card h2 { font-size: 14px; margin: 0 0 10px; color: var(--dim); font-weight: 600; text-transform: uppercase; letter-spacing: .6px; }
+  ol { margin: 0 0 14px; padding-left: 20px; color: var(--dim); } ol b { color: var(--text); }
+  input[type=text] { width: 100%; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line);
+    background: #111114; color: var(--text); font-size: 16px; outline: none; }
+  input[type=text]:focus { border-color: #4a4a55; }
+  .code-input { font-size: 22px !important; letter-spacing: 3px; text-align: center; font-variant-numeric: tabular-nums; }
+  button { font: inherit; color: var(--text); background: #26262b; border: 1px solid var(--line);
+    border-radius: 10px; padding: 11px 14px; cursor: pointer; touch-action: manipulation; }
+  button:active { transform: scale(.97); } button:disabled { opacity: .45; }
+  button.primary { background: var(--accent); border-color: var(--accent); font-weight: 600; }
+  .row { display: flex; gap: 8px; } .row > * { flex: 1; } .mt { margin-top: 10px; }
+  .err { color: #ff8080; font-size: 13px; min-height: 18px; margin-top: 8px; }
+  .thumb { width: 100%; aspect-ratio: 16/9; border-radius: 10px; background: #111 center/cover no-repeat; margin-bottom: 12px; }
+  .title { font-weight: 600; font-size: 16px; } .author { color: var(--dim); font-size: 13px; margin-top: 2px; }
+  .idle { color: var(--dim); text-align: center; padding: 30px 0; }
+  .bar { position: relative; height: 22px; margin-top: 14px; cursor: pointer; }
+  .bar .track { position: absolute; top: 9px; left: 0; right: 0; height: 4px; background: #333; border-radius: 4px; }
+  .bar .fill { position: absolute; top: 9px; left: 0; height: 4px; background: var(--accent); border-radius: 4px; }
+  .times { display: flex; justify-content: space-between; font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .transport { display: flex; justify-content: center; gap: 18px; align-items: center; margin: 10px 0 6px; }
+  .transport button { width: 56px; height: 56px; border-radius: 50%; padding: 0; display: grid; place-items: center; }
+  .transport .big { width: 72px; height: 72px; background: var(--text); color: #000; border: none; }
+  svg { width: 24px; height: 24px; fill: currentColor; } .big svg { width: 32px; height: 32px; }
+  .vol { display: flex; align-items: center; gap: 10px; margin-top: 10px; color: var(--dim); }
+  input[type=range] { flex: 1; accent-color: var(--accent); }
+  .dpad { display: grid; grid-template-columns: repeat(3, 64px); grid-template-rows: repeat(3, 64px); gap: 8px; justify-content: center; }
+  .dpad button { padding: 0; font-size: 20px; }
+  details summary { cursor: pointer; color: var(--dim); font-size: 14px; list-style: none; }
+  details summary::before { content: "▸ "; } details[open] summary::before { content: "▾ "; }
+  .foot { display: flex; justify-content: space-between; gap: 8px; } .foot button { font-size: 13px; color: var(--dim); }
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #2d2d33;
+    padding: 10px 16px; border-radius: 10px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .toast.show { opacity: 1; }
+  .hidden { display: none !important; }
+  /* tabs */
+  .tabs { display: flex; gap: 6px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 4px; margin-bottom: 14px; }
+  .tabs button { flex: 1; border: none; background: transparent; color: var(--dim); padding: 9px; font-weight: 600; }
+  .tabs button.active { background: #2c2c32; color: var(--text); }
+  /* search */
+  .sbox { display: flex; gap: 8px; } .sbox input { flex: 1; } .sbox button { flex: 0 0 auto; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .chip { font-size: 13px; padding: 5px 11px; border-radius: 99px; background: #222227; border: 1px solid var(--line); color: var(--dim); }
+  .res { display: flex; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
+  .res:first-child { border-top: none; }
+  .res .th { position: relative; flex: 0 0 150px; align-self: flex-start; aspect-ratio: 16/9; border-radius: 8px; background: #111 center/cover no-repeat; cursor: pointer; }
+  .res .dur { position: absolute; right: 4px; bottom: 4px; background: rgba(0,0,0,.8); font-size: 11px; padding: 1px 5px; border-radius: 4px; font-variant-numeric: tabular-nums; }
+  .res .dur.live { background: var(--accent); font-weight: 700; }
+  .res .info { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .res .t { font-size: 14px; font-weight: 600; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .res .m { font-size: 12px; color: var(--dim); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .res .acts { display: flex; gap: 6px; margin-top: auto; padding-top: 6px; }
+  .res .acts button { padding: 6px 10px; font-size: 13px; flex: 1; }
+  .filters { display: flex; gap: 6px; margin-top: 10px; }
+  .filters select { flex: 1; min-width: 0; font: inherit; font-size: 13px; color: var(--text); background: #111114;
+    border: 1px solid var(--line); border-radius: 9px; padding: 8px 6px; }
+  .filters select.set { border-color: var(--accent); }
+  .more { width: 100%; margin-top: 10px; color: var(--dim); }
+  .spin { text-align: center; color: var(--dim); padding: 20px 0; }
+  /* mini player */
+  .mini { position: fixed; left: 0; right: 0; bottom: 0; background: #17171a; border-top: 1px solid var(--line);
+    padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); }
+  .mini .in { max-width: 520px; margin: 0 auto; display: flex; align-items: center; gap: 10px; }
+  .mini .mt2 { width: 64px; aspect-ratio: 16/9; border-radius: 6px; background: #111 center/cover; flex: 0 0 auto; cursor: pointer; }
+  .mini .mtx { flex: 1; min-width: 0; font-size: 13px; cursor: pointer; }
+  .mini .mtx div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mini .mtx .a { color: var(--dim); font-size: 12px; }
+  .mini button { width: 44px; height: 44px; border-radius: 50%; padding: 0; display: grid; place-items: center; }
+  .mini .prog { position: absolute; left: 0; top: -1px; height: 2px; background: var(--accent); }
+  body.has-mini main { padding-bottom: 96px; }
+  .ch-link { cursor: pointer; } .ch-link:hover, .ch-link:active { color: var(--text); text-decoration: underline; }
+  .dur.short { background: #6b3fd4; }
+  .sec-h { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+  .sec-h h2 { margin: 0; }
+  .sec-h button { padding: 6px 10px; font-size: 13px; color: var(--dim); }
+  .favs { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
+  .fav { flex: 0 0 72px; text-align: center; cursor: pointer; font-size: 12px; color: var(--dim); }
+  .fav .av, .ch-head .av { width: 56px; height: 56px; border-radius: 50%; margin: 0 auto 5px; background: #2a2a30 center/cover;
+    display: grid; place-items: center; font-size: 22px; font-weight: 700; color: var(--text); }
+  .fav div:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ch-head { display: flex; align-items: center; gap: 12px; }
+  .ch-head .av { margin: 0; flex: 0 0 auto; }
+  .ch-head .nm { flex: 1; min-width: 0; font-size: 18px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; }
+  .star.on { background: #3a2f10; border-color: #8a6d1c; color: #ffd257; }
+  .back { padding: 8px 12px; margin-bottom: 10px; }
+  .toggle { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--dim); }
+  .np-actions { display: flex; gap: 8px; margin-top: 10px; } .np-actions button { flex: 1; font-size: 13px; padding: 8px; }
+  .when { font-size: 11px; color: var(--dim); }
+  .gear { width: 36px; height: 36px; padding: 0; border-radius: 50%; font-size: 17px; color: var(--dim); }
+  .updpill { padding: 5px 11px; border-radius: 99px; font-size: 12px; font-weight: 700; background: #133d2a; border-color: #2a7a52; color: #6ee7a8; }
+  .upd-list { margin: 8px 0 0; padding-left: 18px; font-size: 13px; } .upd-list li { margin: 3px 0; }
+  .upd-log { white-space: pre-wrap; font-size: 12px; background: #111114; padding: 8px; border-radius: 8px; max-height: 240px; overflow: auto; }
+  .small { font-size: 13px; } .muted { color: var(--dim); } .neg { color: #ff8080; }
+  .x { flex: 0 0 auto !important; width: 34px; color: var(--dim); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>▶ YT <span>Buddy</span></h1>
+    <div style="display:flex;gap:8px;align-items:center">
+      <button id="updPill" class="updpill hidden" title="A newer YT Buddy is on GitHub">↑ Update</button>
+      <div id="pill" class="pill"><span class="dot"></span><span id="pillText">…</span></div>
+      <button id="gear" class="gear" title="Settings">⚙</button>
+    </div>
+  </header>
+
+  <!-- Pairing -->
+  <section id="pairView" class="card hidden">
+    <h2>Connect to the media center</h2>
+    <ol>
+      <li>On the media center's <b>youtube.com/tv</b> tab, open <b>Settings</b> (bottom left).</li>
+      <li>Choose <b>Link with TV code</b>.</li>
+      <li>Type the code below.</li>
+    </ol>
+    <input id="code" class="code-input" type="text" inputmode="numeric" autocomplete="off" placeholder="123 456 789 012">
+    <button id="pairBtn" class="primary mt" style="width:100%">Connect</button>
+    <div id="pairErr" class="err"></div>
+  </section>
+
+  <!-- Remote -->
+  <section id="remoteView" class="hidden">
+    <div class="tabs">
+      <button data-tab="search" class="active">Search</button>
+      <button data-tab="subs">Subs</button>
+      <button data-tab="history">History</button>
+      <button data-tab="player">Playing</button>
+    </div>
+
+    <div id="tab-search">
+      <div class="card">
+        <form id="sform" class="sbox" autocomplete="off">
+          <input id="q" type="text" placeholder="Search YouTube" enterkeyhint="search">
+          <button class="primary" type="submit">Search</button>
+        </form>
+        <div class="filters">
+          <select id="fTime" title="Upload date">
+            <option value="">Any time</option><option value="hour">Past hour</option>
+            <option value="day">Past 24 hours</option><option value="2days">Past 2 days</option>
+            <option value="week">This week</option><option value="month">This month</option>
+          </select>
+          <select id="fSort" title="Sort by">
+            <option value="">Relevance</option><option value="newest">Newest first</option><option value="views">Most viewed</option>
+          </select>
+          <select id="fLen" title="Length">
+            <option value="">Any length</option><option value="short">Under 4 min</option>
+            <option value="medium">4–20 min</option><option value="long">Over 20 min</option>
+          </select>
+        </div>
+        <div id="chips" class="chips"></div>
+      </div>
+      <div id="resultsCard" class="card hidden">
+        <div id="results"></div>
+        <div id="sstatus" class="spin hidden">Searching…</div>
+        <button id="moreBtn" class="more hidden">Load more</button>
+      </div>
+    </div>
+
+    <div id="tab-subs" class="hidden">
+      <div class="card">
+        <div class="sec-h"><h2>Your channels</h2><button id="addChBtn">+ Add</button></div>
+        <form id="addChForm" class="sbox hidden" autocomplete="off" style="margin-bottom:10px">
+          <input id="addChIn" type="text" placeholder="@handle or channel link">
+          <button class="primary" type="submit">Add</button>
+        </form>
+        <div id="favs" class="favs"></div>
+        <div id="favsEmpty" class="when hidden">No saved channels yet. Tap a channel name on any video, then ☆ Save.</div>
+      </div>
+      <div class="card">
+        <div class="sec-h"><h2>Latest uploads</h2>
+          <span style="display:flex;gap:8px;align-items:center">
+            <label class="toggle"><input id="hideShorts" type="checkbox"> Hide Shorts</label>
+            <button id="feedRefresh">↻</button>
+          </span>
+        </div>
+        <div id="feed"></div>
+        <div id="feedStatus" class="spin hidden"></div>
+      </div>
+    </div>
+
+    <div id="tab-history" class="hidden">
+      <div class="card">
+        <div class="sec-h"><h2>Recently played</h2><button id="histClear">Clear all</button></div>
+        <div id="hist"></div>
+        <div id="histStatus" class="spin hidden"></div>
+      </div>
+    </div>
+
+    <div id="tab-channel" class="hidden">
+      <button id="chBack" class="back">‹ Back</button>
+      <div class="card">
+        <div class="ch-head">
+          <div id="chAv" class="av"></div>
+          <div id="chName" class="nm"></div>
+          <button id="chStar" class="star">☆ Save</button>
+        </div>
+        <div class="row mt"><button id="chPlayAll" class="primary">▶ Play all</button><button id="chQueueAll">+ Queue all</button></div>
+      </div>
+      <div class="card">
+        <div id="chVids"></div>
+        <div id="chStatus" class="spin hidden"></div>
+      </div>
+    </div>
+
+    <div id="tab-player" class="hidden">
+    <div class="card">
+      <div id="idle" class="idle">Nothing playing yet. Paste a link below to start something.</div>
+      <div id="np" class="hidden">
+        <div id="thumb" class="thumb"></div>
+        <div id="title" class="title"></div>
+        <div id="author" class="author"></div>
+        <div id="npActs" class="np-actions hidden">
+          <button id="npChannel">View channel</button>
+          <button id="npStar" class="star">☆ Save channel</button>
+        </div>
+        <div id="bar" class="bar"><div class="track"></div><div id="fill" class="fill"></div></div>
+        <div class="times"><span id="tCur">0:00</span><span id="tDur">0:00</span></div>
+      </div>
+      <div class="transport">
+        <button data-cmd="previous" title="Previous"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg></button>
+        <button id="playBtn" class="big" data-cmd="toggle" title="Play/Pause"><svg id="playIcon" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>
+        <button data-cmd="next" title="Next"><svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></button>
+      </div>
+      <div class="row mt">
+        <button data-skip="-10">« 10s</button>
+        <button data-skip="30">30s »</button>
+      </div>
+      <div class="vol">
+        <svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4z"/></svg>
+        <input id="vol" type="range" min="0" max="100" step="1">
+        <span id="volNum" style="width:28px;text-align:right">–</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Play a video</h2>
+      <input id="url" type="text" placeholder="Paste a YouTube link or video ID" autocomplete="off">
+      <div class="row mt">
+        <button id="playNow" class="primary">Play now</button>
+        <button id="queueIt">Add to queue</button>
+      </div>
+      <div id="urlErr" class="err"></div>
+    </div>
+
+    <div class="card">
+      <details>
+        <summary>TV remote (D-pad)</summary>
+        <div class="dpad mt">
+          <span></span><button data-key="UP">▲</button><span></span>
+          <button data-key="LEFT">◀</button><button data-key="ENTER">OK</button><button data-key="RIGHT">▶</button>
+          <button data-key="BACK" style="font-size:14px">Back</button><button data-key="DOWN">▼</button><span></span>
+        </div>
+      </details>
+    </div>
+
+    </div><!-- /tab-player -->
+
+    <div id="tab-settings" class="hidden">
+      <button id="setBack" class="back">‹ Back</button>
+      <div id="updCard" class="card"><h2>Updates</h2><div class="muted small">Loading…</div></div>
+      <div class="card">
+        <h2>TV connection</h2>
+        <div id="connInfo" class="small muted"></div>
+        <div class="row mt">
+          <button id="reconnectBtn">Reconnect</button>
+          <button id="unpairBtn">Forget this TV</button>
+        </div>
+      </div>
+    </div>
+
+  </section>
+</main>
+<div id="mini" class="mini hidden">
+  <div id="miniProg" class="prog"></div>
+  <div class="in">
+    <div id="miniThumb" class="mt2"></div>
+    <div id="miniText" class="mtx"><div id="miniTitle"></div><div id="miniAuthor" class="a"></div></div>
+    <button data-cmd="toggle" title="Play/Pause"><svg id="miniIcon" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>
+    <button data-cmd="next" title="Next"><svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></button>
+  </div>
+</div>
+<div id="toast" class="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let S = null, dragging = false, volTouched = 0, tab = "search", favs = [], favIds = new Set();
+
+const PLAY = '<path d="M8 5v14l11-7z"/>', PAUSE = '<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>';
+
+function fmt(s) {
+  s = Math.max(0, Math.floor(s || 0));
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), sec = String(s % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
+}
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 2200); }
+
+async function api(path, body, method) {
+  method = method || (body === undefined ? "GET" : "POST");
+  const r = await fetch(path, { method,
+    headers: { "Content-Type": "application/json" }, body: body == null ? undefined : JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.detail || `HTTP ${r.status}`);
+  return j;
+}
+
+function curTime() {  // interpolate between status polls so the bar moves smoothly
+  if (!S) return 0;
+  let t = S.current_time || 0;
+  if (S.state === "playing") t += Date.now() / 1000 - S.updated_at;
+  return Math.min(t, S.duration || t);
+}
+
+function render() {
+  if (!S) return;
+  $("pairView").classList.toggle("hidden", S.paired);
+  $("remoteView").classList.toggle("hidden", !S.paired);
+
+  const pill = $("pill");
+  pill.className = "pill " + (S.connected ? "on" : S.paired ? "wait" : "");
+  $("pillText").textContent = S.connected ? (S.screen_name || "Connected") : S.paired ? "Connecting…" : "Not paired";
+  pill.title = S.error || "";
+  $("gear").classList.toggle("hidden", !S.paired);
+  if ($("connInfo")) $("connInfo").textContent = S.connected ? `Connected to ${S.screen_name || "the TV"}.`
+    : S.paired ? `Paired, trying to connect…${S.error ? " (" + S.error + ")" : ""}` : "Not paired.";
+
+  const has = !!S.video_id;
+  $("idle").classList.toggle("hidden", has);
+  $("np").classList.toggle("hidden", !has);
+  if (has) {
+    const bg = `url(https://i.ytimg.com/vi/${S.video_id}/hqdefault.jpg)`;
+    if ($("thumb").style.backgroundImage !== bg) $("thumb").style.backgroundImage = bg;
+    $("title").textContent = S.title || S.video_id;
+    $("author").textContent = S.author || "";
+    $("npActs").classList.toggle("hidden", !S.channel_id);
+    const fav = !!(S.channel_id && favIds.has(S.channel_id));
+    $("npStar").classList.toggle("on", fav);
+    $("npStar").textContent = fav ? "★ Saved" : "☆ Save channel";
+    if (!dragging) {
+      const t = curTime(), d = S.duration || 0;
+      $("fill").style.width = d ? `${Math.min(100, t / d * 100)}%` : "0";
+      $("tCur").textContent = fmt(t); $("tDur").textContent = fmt(d);
+    }
+  }
+  $("playIcon").innerHTML = $("miniIcon").innerHTML = S.state === "playing" ? PAUSE : PLAY;
+  const showMini = S.paired && has && tab !== "player";
+  $("mini").classList.toggle("hidden", !showMini);
+  document.body.classList.toggle("has-mini", showMini);
+  if (showMini) {
+    const bg = `url(https://i.ytimg.com/vi/${S.video_id}/mqdefault.jpg)`;
+    if ($("miniThumb").style.backgroundImage !== bg) $("miniThumb").style.backgroundImage = bg;
+    $("miniTitle").textContent = S.title || S.video_id;
+    $("miniAuthor").textContent = S.author || "";
+    $("miniProg").style.width = S.duration ? `${Math.min(100, curTime() / S.duration * 100)}%` : "0";
+  }
+  if (S.volume != null && Date.now() - volTouched > 1500) { $("vol").value = S.volume; $("volNum").textContent = S.volume; }
+  document.querySelectorAll("#tab-player button, #mini button, .res .acts button:not(.x), #chPlayAll, #chQueueAll").forEach(b => b.disabled = !S.connected);
+}
+
+async function poll() {
+  try { S = await api("/api/status"); render(); } catch (e) { $("pillText").textContent = "Server offline"; }
+}
+setInterval(poll, 1000);
+setInterval(render, 250);
+poll();
+
+// pairing
+$("pairBtn").onclick = async () => {
+  $("pairErr").textContent = ""; $("pairBtn").disabled = true; $("pairBtn").textContent = "Connecting…";
+  try { S = await api("/api/pair", { code: $("code").value }); render(); toast("Paired!"); $("code").value = ""; }
+  catch (e) { $("pairErr").textContent = e.message; }
+  finally { $("pairBtn").disabled = false; $("pairBtn").textContent = "Connect"; }
+};
+$("code").addEventListener("keydown", e => { if (e.key === "Enter") $("pairBtn").click(); });
+
+// transport
+document.querySelectorAll("[data-cmd]").forEach(b => b.onclick = async () => {
+  try { await api(`/api/cmd/${b.dataset.cmd}`, {}); setTimeout(poll, 300); } catch (e) { toast(e.message); }
+});
+document.querySelectorAll("[data-skip]").forEach(b => b.onclick = async () => {
+  try { S = await api("/api/seek", { seconds: curTime() + Number(b.dataset.skip) }); render(); } catch (e) { toast(e.message); }
+});
+
+// seek bar
+function barSeconds(ev) {
+  const r = $("bar").getBoundingClientRect(), x = (ev.touches ? ev.touches[0] : ev).clientX;
+  return Math.max(0, Math.min(1, (x - r.left) / r.width)) * (S.duration || 0);
+}
+$("bar").addEventListener("click", async ev => {
+  if (!S || !S.duration) return;
+  try { S = await api("/api/seek", { seconds: barSeconds(ev) }); render(); } catch (e) { toast(e.message); }
+});
+
+// volume (debounced)
+let volTimer;
+$("vol").addEventListener("input", () => {
+  volTouched = Date.now(); $("volNum").textContent = $("vol").value;
+  clearTimeout(volTimer);
+  volTimer = setTimeout(() => api("/api/volume", { volume: Number($("vol").value) }).catch(e => toast(e.message)), 150);
+});
+
+// play / queue
+async function sendVideo(queue) {
+  $("urlErr").textContent = "";
+  const url = $("url").value.trim(); if (!url) return;
+  try { await api("/api/video", { url, queue }); toast(queue ? "Added to queue" : "Playing on the TV"); $("url").value = ""; setTimeout(poll, 800); }
+  catch (e) { $("urlErr").textContent = e.message; }
+}
+$("playNow").onclick = () => sendVideo(false);
+$("queueIt").onclick = () => sendVideo(true);
+$("url").addEventListener("keydown", e => { if (e.key === "Enter") sendVideo(false); });
+
+// d-pad
+document.querySelectorAll("[data-key]").forEach(b => b.onclick = () => api("/api/dpad", { key: b.dataset.key }).catch(e => toast(e.message)));
+
+
+// tabs
+const TABS = ["search", "subs", "history", "player", "channel", "settings"];
+let prevTab = "search";
+function setTab(t) {
+  if (!["channel", "settings"].includes(t) && !["channel", "settings"].includes(tab)) prevTab = t;
+  else if (["channel", "settings"].includes(t) && !["channel", "settings"].includes(tab)) prevTab = tab;
+  tab = t;
+  document.querySelectorAll("[data-tab]").forEach(b => b.classList.toggle("active", b.dataset.tab === t));
+  TABS.forEach(x => $("tab-" + x).classList.toggle("hidden", x !== t));
+  if (t === "subs") { loadFavs(); loadFeed(); }
+  if (t === "history") loadHist();
+  if (t === "settings") drawUpd();
+  window.scrollTo(0, 0);
+  render();
+}
+document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => setTab(b.dataset.tab));
+$("miniThumb").onclick = $("miniText").onclick = () => setTab("player");
+
+// search
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+let lastQ = "", nextTok = null, loading = false;
+
+function getRecent() { try { return JSON.parse(localStorage.getItem("ytr-recent") || "[]"); } catch { return []; } }
+function addRecent(q) {
+  try { localStorage.setItem("ytr-recent", JSON.stringify([q, ...getRecent().filter(x => x.toLowerCase() !== q.toLowerCase())].slice(0, 8))); } catch {}
+  drawChips();
+}
+function drawChips() {
+  $("chips").innerHTML = getRecent().map(q => `<button class="chip" type="button">${esc(q)}</button>`).join("");
+  $("chips").querySelectorAll(".chip").forEach(c => c.onclick = () => { $("q").value = c.textContent; doSearch(c.textContent); });
+}
+drawChips();
+
+function resultHTML(r, opts = {}) {
+  const meta = opts.meta ?? [r.views, r.published].filter(Boolean).join(" · ");
+  const badge = r.live ? '<span class="dur live">LIVE</span>' : r.short ? '<span class="dur short">SHORT</span>'
+    : r.duration ? `<span class="dur">${esc(r.duration)}</span>` : "";
+  const ch = r.channel || "";
+  const chHTML = r.channel_id && !opts.noChannelLink
+    ? `<span class="ch-link" data-cid="${esc(r.channel_id)}" data-cname="${esc(ch)}">${esc(ch)}</span>` : esc(ch);
+  const thumb = r.thumb || `https://i.ytimg.com/vi/${r.id}/mqdefault.jpg`;
+  return `<div class="res" data-id="${esc(r.id)}">
+    <div class="th" style="background-image:url(${esc(thumb)})">${badge}</div>
+    <div class="info">
+      <div class="t">${esc(r.title || r.id)}</div>
+      ${ch ? `<div class="m">${chHTML}</div>` : ""}
+      ${meta ? `<div class="m">${esc(meta)}</div>` : ""}
+      <div class="acts"><button class="primary" data-act="play">Play</button><button data-act="queue">Queue</button>${opts.extra || ""}</div>
+    </div></div>`;
+}
+
+async function sendId(id, queue) {
+  try {
+    await api("/api/video", { url: id, queue });
+    toast(queue ? "Added to queue" : "Playing on the TV");
+    setTimeout(poll, 800);
+  } catch (e) { toast(e.message); }
+}
+
+document.addEventListener("click", ev => {
+  const link = ev.target.closest(".ch-link");
+  if (link) { openChannel(link.dataset.cid, link.dataset.cname); return; }
+  const row = ev.target.closest(".res"); if (!row) return;
+  if (ev.target.closest("[data-hist]")) { removeHist(ev.target.closest("[data-hist]").dataset.hist); return; }
+  const act = ev.target.closest("[data-act]");
+  if (act) sendId(row.dataset.id, act.dataset.act === "queue");
+  else if (ev.target.closest(".th")) sendId(row.dataset.id, false);
+});
+
+let shown = [];  // every result loaded for the current search
+const F = () => ({ time: $("fTime").value, sort: $("fSort").value, length: $("fLen").value });
+
+function sortShown() {
+  const { sort } = F();
+  const big = Number.MAX_SAFE_INTEGER;
+  if (sort === "newest") shown.sort((a, b) => (a.age_s ?? big) - (b.age_s ?? big));
+  else if (sort === "views") shown.sort((a, b) => (b.views_n ?? -1) - (a.views_n ?? -1));
+}
+
+async function doSearch(q, more = false, emptyStreak = 0) {
+  if (loading) return;
+  q = (q || "").trim();
+  if (!more) { if (!q) return; lastQ = q; nextTok = null; shown = []; $("results").innerHTML = ""; addRecent(q); $("q").blur(); }
+  loading = true;
+  $("resultsCard").classList.remove("hidden");
+  $("sstatus").textContent = "Searching…"; $("sstatus").classList.remove("hidden");
+  $("moreBtn").classList.add("hidden");
+  try {
+    const f = F();
+    const qs = new URLSearchParams({ q: lastQ, ...f });
+    if (more && nextTok) qs.set("next", nextTok);
+    const res = await api(`/api/search?${qs}`);
+    const seen = new Set(shown.map(r => r.id));
+    shown.push(...res.results.filter(r => !seen.has(r.id)));
+    sortShown();
+    $("results").innerHTML = shown.map(resultHTML).join("");
+    nextTok = res.next;
+    loading = false;
+    // filters trimmed this whole page away? quietly fetch a few more pages
+    if (!res.results.length && nextTok && emptyStreak < 3) return doSearch(lastQ, true, emptyStreak + 1);
+    if (!shown.length) {
+      const anyFilter = f.time || f.length;
+      $("sstatus").textContent = anyFilter ? "Nothing matches those filters. Try loosening them." : "No videos found.";
+    } else $("sstatus").classList.add("hidden");
+    $("moreBtn").classList.toggle("hidden", !nextTok);
+    render();
+  } catch (e) { $("sstatus").textContent = e.message; }
+  finally { loading = false; }
+}
+
+// filters: remember choices, re-run the current search when they change
+["fTime", "fSort", "fLen"].forEach(id => {
+  const el = $(id);
+  try { el.value = localStorage.getItem("ytr-" + id) || ""; } catch {}
+  el.classList.toggle("set", !!el.value);
+  el.onchange = () => {
+    try { localStorage.setItem("ytr-" + id, el.value); } catch {}
+    el.classList.toggle("set", !!el.value);
+    if (lastQ) doSearch(lastQ);
+  };
+});
+$("sform").addEventListener("submit", ev => { ev.preventDefault(); doSearch($("q").value); });
+$("moreBtn").onclick = () => doSearch(lastQ, true);
+// auto-load more when the button scrolls into view
+new IntersectionObserver(es => { if (es[0].isIntersecting && nextTok && !loading) doSearch(lastQ, true); }).observe($("moreBtn"));
+
+// ---------- favorites / subs ----------
+function setFavs(list) { favs = list; favIds = new Set(list.map(c => c.id)); drawFavs(); render(); }
+function avatarHTML(c) {
+  return c.avatar ? `style="background-image:url(${esc(c.avatar)})"></div>` : `>${esc((c.name || "?").trim()[0] || "?").toUpperCase()}</div>`;
+}
+function drawFavs() {
+  $("favs").innerHTML = favs.map(c => `<div class="fav ch-link" data-cid="${esc(c.id)}" data-cname="${esc(c.name)}">
+    <div class="av" ${avatarHTML(c)}<div>${esc(c.name)}</div></div>`).join("");
+  $("favsEmpty").classList.toggle("hidden", favs.length > 0);
+}
+async function loadFavs() { try { setFavs(await api("/api/favorites")); } catch (e) { toast(e.message); } }
+
+async function toggleFav(id, name, avatar) {
+  try {
+    if (favIds.has(id)) { setFavs(await api(`/api/favorites/${id}`, null, "DELETE")); toast("Removed from your channels"); }
+    else { setFavs(await api("/api/favorites", { id, name, avatar })); toast("Saved to your channels"); }
+    feedCache = null;
+  } catch (e) { toast(e.message); }
+}
+
+let feedCache = null;
+function drawFeed() {
+  if (!feedCache) return;
+  const hide = $("hideShorts").checked;
+  const vids = feedCache.videos.filter(v => !(hide && v.short));
+  $("feed").innerHTML = vids.map(v => resultHTML(v)).join("");
+  let msg = "";
+  if (!favs.length) msg = "Save some channels and their newest videos land here.";
+  else if (!vids.length) msg = "Nothing new.";
+  if (feedCache.failed?.length) msg += (msg ? " " : "") + `Couldn't reach: ${feedCache.failed.join(", ")}`;
+  $("feedStatus").textContent = msg; $("feedStatus").classList.toggle("hidden", !msg);
+}
+async function loadFeed(force = false) {
+  if (feedCache && !force && Date.now() - feedCache.at < 5 * 60e3) return drawFeed();
+  $("feedStatus").textContent = "Loading…"; $("feedStatus").classList.remove("hidden");
+  try { feedCache = { ...(await api("/api/feed" + (force ? "?refresh=true" : ""))), at: Date.now() }; drawFeed(); }
+  catch (e) { $("feedStatus").textContent = e.message; }
+}
+$("feedRefresh").onclick = () => loadFeed(true);
+try { $("hideShorts").checked = localStorage.getItem("ytr-hideShorts") === "1"; } catch {}
+$("hideShorts").onchange = () => { try { localStorage.setItem("ytr-hideShorts", $("hideShorts").checked ? "1" : "0"); } catch {} drawFeed(); };
+
+$("addChBtn").onclick = () => { $("addChForm").classList.toggle("hidden"); $("addChIn").focus(); };
+$("addChForm").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const v = $("addChIn").value.trim(); if (!v) return;
+  try { const { id } = await api(`/api/resolve?url=${encodeURIComponent(v)}`); $("addChIn").value = ""; $("addChForm").classList.add("hidden"); openChannel(id); }
+  catch (e) { toast(e.message); }
+});
+
+// ---------- channel page ----------
+let chData = null;
+async function openChannel(cid, nameHint) {
+  if (!cid) return;
+  chData = { id: cid, name: nameHint || "", avatar: null, videos: [] };
+  $("chName").textContent = nameHint || "Loading…";
+  $("chAv").style.backgroundImage = ""; $("chAv").textContent = (nameHint || " ")[0].toUpperCase();
+  $("chVids").innerHTML = ""; drawStar();
+  $("chStatus").textContent = "Loading channel…"; $("chStatus").classList.remove("hidden");
+  setTab("channel");
+  try {
+    chData = await api(`/api/channel/${encodeURIComponent(cid)}`);
+    if (favIds.has(cid)) loadFavs();
+    $("chName").textContent = chData.name;
+    if (chData.avatar) { $("chAv").style.backgroundImage = `url(${chData.avatar})`; $("chAv").textContent = ""; }
+    else $("chAv").textContent = (chData.name || "?")[0].toUpperCase();
+    $("chVids").innerHTML = chData.videos.map(v => resultHTML(v, { noChannelLink: true })).join("");
+    $("chStatus").classList.toggle("hidden", chData.videos.length > 0);
+    $("chStatus").textContent = "No videos found.";
+    drawStar(); render();
+  } catch (e) { $("chStatus").textContent = e.message; }
+}
+function drawStar() {
+  const on = favIds.has(chData?.id);
+  $("chStar").classList.toggle("on", on); $("chStar").textContent = on ? "★ Saved" : "☆ Save";
+}
+$("chStar").onclick = async () => { await toggleFav(chData.id, chData.name, chData.avatar); drawStar(); };
+$("chBack").onclick = () => setTab(prevTab);
+async function playList(vids, playFirst) {
+  if (!vids.length) return;
+  try {
+    let rest = vids;
+    if (playFirst) { await api("/api/video", { url: vids[0].id, queue: false }); rest = vids.slice(1); }
+    for (const v of rest) await api("/api/video", { url: v.id, queue: true });
+    toast(playFirst ? `Playing ${vids.length} videos` : `Queued ${vids.length} videos`);
+    setTimeout(poll, 800);
+  } catch (e) { toast(e.message); }
+}
+$("chPlayAll").onclick = () => playList(chData?.videos || [], true);
+$("chQueueAll").onclick = () => playList(chData?.videos || [], false);
+
+$("npChannel").onclick = () => openChannel(S.channel_id, S.author);
+$("npStar").onclick = () => toggleFav(S.channel_id, S.author, null);
+
+// ---------- history ----------
+function ago(ts) {
+  const s = Math.max(0, Date.now() / 1000 - ts);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} hr ago`;
+  const d = new Date(ts * 1000);
+  return s < 7 * 86400 ? d.toLocaleDateString(undefined, { weekday: "short" }) + " " + d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+    : d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+async function loadHist() {
+  try {
+    const h = await api("/api/history");
+    $("hist").innerHTML = h.map(x => resultHTML({ ...x, channel: x.author }, {
+      meta: "Played " + ago(x.played_at),
+      extra: `<button class="x" data-hist="${x.played_at}" title="Remove">✕</button>`,
+    })).join("");
+    $("histStatus").textContent = "Nothing played yet. Anything that plays on the TV, from here or the phone app, shows up here.";
+    $("histStatus").classList.toggle("hidden", h.length > 0);
+  } catch (e) { toast(e.message); }
+}
+async function removeHist(at) { await api(`/api/history/${at}`, null, "DELETE"); loadHist(); }
+$("histClear").onclick = async () => { if (confirm("Clear all play history?")) { await api("/api/history", null, "DELETE"); loadHist(); } };
+loadFavs();
+
+// ---------- updates (the container's yt-buddy-updater does the work) ----------
+let upd = null, updPoll = null;
+const updWhen = d => d ? new Date(d).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
+async function loadUpd() {
+  try { upd = await api("/api/update"); } catch { upd = null; }
+  const behind = upd?.enabled && upd.status?.state !== "updating" ? upd.status?.behind || 0 : 0;
+  $("updPill").classList.toggle("hidden", !behind);
+  $("updPill").textContent = `↑ Update${behind > 1 ? ` (${behind})` : ""}`;
+  return upd;
+}
+async function drawUpd() {
+  const box = $("updCard");
+  const u = await loadUpd();
+  const ver = u?.status?.current?.short ? u.status.current : u?.version;
+  if (!u?.enabled) {
+    box.innerHTML = `<h2>Updates</h2>
+      <p class="small">${ver ? `Running <b>${esc(ver.short)}</b> <span class="muted">${esc(ver.subject || "")}</span>` : "Running a manual install."}</p>
+      <p class="small muted">To update from here, install with <code>deploy/install.sh</code> from the yt-buddy repo (it sets up the updater).</p>`;
+    return;
+  }
+  const st = u.status || {}, busy = u.pending || ["checking", "updating"].includes(st.state), cur = st.current || ver || {};
+  const commits = st.commits || [];
+  box.innerHTML = `<h2>Updates</h2>
+    <p class="small">Running <b>${esc(cur.short || "?")}</b> <span class="muted">${esc(cur.subject || "")}${cur.date ? ` · ${esc(updWhen(cur.date))}` : ""}</span></p>
+    <p id="updMsg" class="small ${st.state === "failed" ? "neg" : "muted"}">${busy ? "⏳ " : ""}${esc(u.pending && !busy ? "Asked…" : st.message || (u.pending ? "Asked…" : ""))}${st.checkedAt && !busy ? ` · checked ${esc(updWhen(st.checkedAt))}` : ""}</p>
+    ${commits.length ? `<details ${commits.length <= 6 ? "open" : ""}><summary class="small">What's new (${commits.length}${st.behind > commits.length ? ` of ${st.behind}` : ""})</summary>
+      <ul class="upd-list">${commits.map(c => `<li><span class="muted">${esc(updWhen(c.date))}</span> ${esc(c.subject)}</li>`).join("")}</ul></details>` : ""}
+    ${st.state === "failed" && st.log ? `<details><summary class="small">What it said</summary><pre class="upd-log">${esc(st.log)}</pre></details>` : ""}
+    <div class="row mt"><button id="updCheck" ${busy ? "disabled" : ""}>Check now</button>
+      ${st.behind ? `<button class="primary" id="updRun" ${busy ? "disabled" : ""}>Update now</button>` : ""}</div>`;
+  const ask = async what => {
+    $("updMsg").textContent = "⏳ Asked…"; box.querySelectorAll("button").forEach(b => b.disabled = true);
+    try { await api(`/api/update/${what}`, {}); } catch (e) { toast(e.message); return; }
+    watchUpd(what === "update" ? cur.hash : null);
+  };
+  $("updCheck").onclick = () => ask("check");
+  if ($("updRun")) $("updRun").onclick = () => ask("update");
+  if (busy && !updPoll) watchUpd(st.state === "updating" ? cur.hash : null);
+}
+/** Polls while the updater works; when the app comes back on a new version, reloads the page. */
+function watchUpd(fromHash) {
+  clearInterval(updPoll);
+  let down = false;
+  updPoll = setInterval(async () => {
+    let u;
+    try { u = await fetch("/api/update", { cache: "no-store" }).then(r => r.ok ? r.json() : Promise.reject()); }
+    catch { down = true; if ($("updMsg")) $("updMsg").textContent = "⏳ Restarting YT Buddy…"; return; }
+    const st = u.status || {};
+    if (fromHash && st.current?.hash && st.current.hash !== fromHash && st.state !== "updating") {
+      clearInterval(updPoll); updPoll = null; toast(`Updated to ${st.current.short}: reloading`); setTimeout(() => location.reload(), 1200); return;
+    }
+    if (!u.pending && !["checking", "updating"].includes(st.state) && !(fromHash && down)) { clearInterval(updPoll); updPoll = null; drawUpd(); }
+  }, 2500);
+}
+$("gear").onclick = () => tab === "settings" ? setTab(prevTab) : setTab("settings");
+$("setBack").onclick = () => setTab(prevTab);
+$("updPill").onclick = () => setTab("settings");
+loadUpd();
+setInterval(loadUpd, 30 * 60e3);
+
+// footer
+$("reconnectBtn").onclick = async () => { await api("/api/reconnect", {}); toast("Reconnecting…"); };
+$("unpairBtn").onclick = async () => {
+  if (!confirm("Forget this TV? You'll need a new code to reconnect.")) return;
+  S = await api("/api/unpair", {}); render();
+};
+</script>
+</body>
+</html>

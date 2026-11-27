@@ -1,0 +1,203 @@
+"""Channel pages, channel lookup, and the combined "Subs" feed.
+
+Channel videos: innertube browse (has durations + avatar) -> RSS feed -> yt-dlp.
+Subs feed: each favorite's RSS feed (light and very stable), cached for a few minutes.
+"""
+
+import asyncio
+import logging
+import re
+import time
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
+from typing import Any, Optional
+
+import aiohttp
+
+from .search import CLIENT_VERSION, _enrich, _parse, _text, _walk
+
+log = logging.getLogger("ytbuddy.channels")
+
+BROWSE_URL = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false"
+RESOLVE_URL = "https://www.youtube.com/youtubei/v1/navigation/resolve_url?prettyPrint=false"
+RSS_URL = "https://www.youtube.com/feeds/videos.xml?channel_id={}"
+VIDEOS_TAB = "EgZ2aWRlb3PyBgQKAjoA"  # protobuf for the channel's "Videos" tab
+CID_RE = re.compile(r"^UC[A-Za-z0-9_-]{22}$")
+NS = {"a": "http://www.w3.org/2005/Atom", "yt": "http://www.youtube.com/xml/schemas/2015",
+      "media": "http://search.yahoo.com/mrss/"}
+
+_CTX = {"client": {"clientName": "WEB", "clientVersion": CLIENT_VERSION, "hl": "en", "gl": "US"}}
+_rss_cache: dict[str, tuple[float, dict]] = {}
+_resolve_cache: dict[str, str] = {}
+RSS_TTL = 600
+
+
+def _ago(ts: float) -> str:
+    s = max(0, int(time.time() - ts))
+    for unit, n in (("year", 31536000), ("month", 2592000), ("week", 604800), ("day", 86400),
+                    ("hour", 3600), ("minute", 60)):
+        if s >= n:
+            k = s // n
+            return f"{k} {unit}{'s' if k > 1 else ''} ago"
+    return "just now"
+
+
+def _short_views(n: Optional[int]) -> Optional[str]:
+    if n is None:
+        return None
+    for div, suf in ((1e9, "B"), (1e6, "M"), (1e3, "K")):
+        if n >= div:
+            return f"{n / div:.1f}".rstrip("0").rstrip(".") + f"{suf} views"
+    return f"{n} views"
+
+
+# ---------- RSS ----------
+async def _rss(http: aiohttp.ClientSession, cid: str, use_cache: bool = True) -> dict:
+    hit = _rss_cache.get(cid)
+    if use_cache and hit and time.time() - hit[0] < RSS_TTL:
+        return hit[1]
+    async with http.get(RSS_URL.format(cid), timeout=aiohttp.ClientTimeout(total=10)) as r:
+        r.raise_for_status()
+        root = ET.fromstring(await r.text())
+    name = root.findtext("a:title", default=cid, namespaces=NS)
+    videos = []
+    for e in root.findall("a:entry", NS):
+        vid = e.findtext("yt:videoId", namespaces=NS)
+        if not vid:
+            continue
+        link = (e.find("a:link", NS).get("href") if e.find("a:link", NS) is not None else "") or ""
+        published = e.findtext("a:published", namespaces=NS)
+        ts = datetime.fromisoformat(published.replace("Z", "+00:00")).timestamp() if published else None
+        stats = e.find("media:group/media:community/media:statistics", NS)
+        views = int(stats.get("views")) if stats is not None and stats.get("views", "").isdigit() else None
+        videos.append(_enrich({
+            "id": vid, "channel_id": cid, "title": e.findtext("a:title", default=vid, namespaces=NS),
+            "channel": e.findtext("a:author/a:name", default=name, namespaces=NS),
+            "duration": None, "views": _short_views(views), "published": _ago(ts) if ts else None,
+            "live": False, "short": "/shorts/" in link, "ts": ts,
+            "thumb": f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
+        }))
+    data = {"id": cid, "name": name, "avatar": None, "videos": videos, "source": "rss"}
+    _rss_cache[cid] = (time.time(), data)
+    return data
+
+
+# ---------- innertube ----------
+async def _browse(http: aiohttp.ClientSession, cid: str) -> dict:
+    body = {"context": _CTX, "browseId": cid, "params": VIDEOS_TAB}
+    async with http.post(BROWSE_URL, json=body, timeout=aiohttp.ClientTimeout(total=10)) as r:
+        r.raise_for_status()
+        data = await r.json()
+    meta = next(_walk(data, "channelMetadataRenderer"), {}) or {}
+    name = meta.get("title")
+    avatar = ((meta.get("avatar") or {}).get("thumbnails") or [{}])[0].get("url")
+    videos, _ = _parse(data)
+    for v in videos:
+        v["channel"] = v.get("channel") or name
+        v["channel_id"] = cid
+        v["short"] = False
+        _enrich(v)
+    return {"id": cid, "name": name or cid, "avatar": avatar, "videos": videos, "source": "innertube"}
+
+
+# ---------- yt-dlp (last resort) ----------
+def _ytdlp_channel(cid: str, n: int) -> dict:
+    import yt_dlp
+
+    opts = {"quiet": True, "skip_download": True, "extract_flat": True, "playlistend": n}
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(f"https://www.youtube.com/channel/{cid}/videos", download=False)
+    videos = []
+    for e in info.get("entries") or []:
+        if not e.get("id"):
+            continue
+        d = int(e["duration"]) if e.get("duration") else None
+        videos.append(_enrich({
+            "id": e["id"], "channel_id": cid, "title": e.get("title") or e["id"],
+            "channel": info.get("channel") or info.get("uploader"),
+            "duration": (f"{d // 3600}:{d % 3600 // 60:02d}:{d % 60:02d}" if d and d >= 3600
+                         else f"{d // 60}:{d % 60:02d}" if d else None),
+            "views": _short_views(e.get("view_count")), "published": None, "live": False, "short": False,
+            "thumb": f"https://i.ytimg.com/vi/{e['id']}/mqdefault.jpg",
+        }))
+    return {"id": cid, "name": info.get("channel") or info.get("uploader") or cid,
+            "avatar": None, "videos": videos, "source": "yt-dlp"}
+
+
+async def get_channel(http: aiohttp.ClientSession, cid: str, limit: int = 15) -> dict:
+    if not CID_RE.match(cid):
+        raise ValueError("That doesn't look like a channel ID")
+    errors = []
+    for name, fn in (("innertube", lambda: _browse(http, cid)), ("rss", lambda: _rss(http, cid, False))):
+        try:
+            data = await fn()
+            if data["videos"]:
+                data["videos"] = data["videos"][:limit]
+                if not data.get("avatar"):
+                    data["avatar"] = None
+                return data
+            errors.append(f"{name}: no videos")
+        except Exception as e:
+            errors.append(f"{name}: {e}")
+    log.warning("Channel %s fell back to yt-dlp (%s)", cid, "; ".join(errors))
+    data = await asyncio.to_thread(_ytdlp_channel, cid, limit)
+    return data
+
+
+# ---------- lookups ----------
+async def resolve_channel(http: aiohttp.ClientSession, url: str) -> Optional[str]:
+    """'@handle' / youtube.com/@handle / .../channel/UC... -> 'UC...'"""
+    url = url.strip()
+    m = re.search(r"(UC[A-Za-z0-9_-]{22})", url)
+    if m:
+        return m.group(1)
+    if url.startswith("@"):
+        url = f"https://www.youtube.com/{url}"
+    if url in _resolve_cache:
+        return _resolve_cache[url]
+    cid = None
+    try:
+        body = {"context": _CTX, "url": url}
+        async with http.post(RESOLVE_URL, json=body, timeout=aiohttp.ClientTimeout(total=8)) as r:
+            if r.status == 200:
+                cid = next(_walk(await r.json(), "browseId"), None)
+    except Exception as e:
+        log.debug("resolve_url failed for %s: %s", url, e)
+    if not cid:
+        try:
+            cid = await asyncio.to_thread(_ytdlp_resolve, url)
+        except Exception as e:
+            log.warning("Could not resolve channel %s: %s", url, e)
+    if cid and CID_RE.match(cid):
+        _resolve_cache[url] = cid
+        return cid
+    return None
+
+
+def _ytdlp_resolve(url: str) -> Optional[str]:
+    import yt_dlp
+
+    with yt_dlp.YoutubeDL({"quiet": True, "skip_download": True, "extract_flat": True, "playlistend": 1}) as ydl:
+        info = ydl.extract_info(url, download=False)
+    return info.get("channel_id") or info.get("id")
+
+
+async def subs_feed(http: aiohttp.ClientSession, favorites: list[dict], per_channel: int = 8,
+                    limit: int = 60, force: bool = False) -> dict:
+    """Newest uploads across every favorite channel, newest first."""
+    async def one(c: dict):
+        try:
+            return (await _rss(http, c["id"], use_cache=not force))["videos"][:per_channel]
+        except Exception as e:
+            log.warning("Feed: %s failed (%s)", c.get("name"), e)
+            return None
+
+    lists = await asyncio.gather(*(one(c) for c in favorites))
+    failed = [c.get("name") for c, l in zip(favorites, lists) if l is None]
+    videos = [v for l in lists if l for v in l]
+    videos.sort(key=lambda v: v.get("ts") or 0, reverse=True)
+    for v in videos:  # refresh "x hours ago" text from the real timestamp
+        if v.get("ts"):
+            v["published"] = _ago(v["ts"])
+            v["age_s"] = int(time.time() - v["ts"])
+    return {"videos": videos[:limit], "failed": failed}

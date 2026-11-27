@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Pull the latest YT Buddy from GitHub, refresh its Python packages and restart it. Your data is never touched.
+# Run it in the container (as root), or from the Proxmox host:  pct exec <ctid> -- /usr/local/bin/yt-buddy-update
+# Settings → Updates in YT Buddy runs this too (through yt-buddy-updater).
+set -euo pipefail
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" HOME="${HOME:-/root}"
+SRC=/opt/yt-buddy-src
+APP=/opt/yt-buddy
+cd "$SRC"
+before="$(git rev-parse HEAD)"
+git pull -q --ff-only
+echo "==> Installing $(git rev-parse --short HEAD) (was ${before:0:7})"
+
+[ -x "$APP/venv/bin/python" ] || python3 -m venv "$APP/venv"
+if ! "$APP/venv/bin/pip" install -q --disable-pip-version-check -r requirements.txt; then
+  echo "xx Python packages didn't install; going back to ${before:0:7}"
+  git reset -q --hard "$before"
+  exit 1
+fi
+# yt-dlp is the search/channel fallback and YouTube changes often: keep it current
+"$APP/venv/bin/pip" install -q --disable-pip-version-check --upgrade yt-dlp || echo "   (yt-dlp upgrade skipped)"
+
+# What's running now, for the Updates card
+git log -1 --format='%H%n%h%n%s%n%cI' > "$APP/version.tmp" && mv "$APP/version.tmp" "$APP/version"
+# This script, the in-app updater and the service, as this version has them
+bash "$SRC/deploy/setup-updater.sh" --from-update || echo "   (updater setup failed; YT Buddy itself is updated)"
+systemctl restart yt-buddy
+sleep 2
+systemctl is-active --quiet yt-buddy || { journalctl -u yt-buddy -n 30 --no-pager; exit 1; }
+echo "==> YT Buddy $(git log -1 --format='%h %s')"

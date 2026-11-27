@@ -1,0 +1,269 @@
+"""Keeps one persistent Lounge API connection to the youtube.com/tv screen."""
+
+import asyncio
+import json
+import logging
+import os
+import time
+from pathlib import Path
+from typing import Any, Optional
+
+import aiohttp
+from pyytlounge import (
+    EventListener,
+    NowPlayingEvent,
+    PlaybackStateEvent,
+    VolumeChangedEvent,
+    DisconnectedEvent,
+    YtLoungeApi,
+    State,
+)
+from pyytlounge.models import DpadCommand
+
+from .store import Favorites, History
+
+log = logging.getLogger("ytbuddy")
+
+def _env(name: str, default=None):
+    return os.environ.get(f"YTBUDDY_{name}") or os.environ.get(f"YTREMOTE_{name}") or default  # old names still work
+
+
+DATA_DIR = Path(_env("DATA", Path(__file__).resolve().parent.parent / "data"))
+AUTH_FILE = DATA_DIR / "auth.json"
+DEVICE_NAME = _env("NAME", "YT Buddy")
+
+STATE_NAMES = {
+    State.Stopped: "stopped",
+    State.Buffering: "ended",
+    State.Playing: "playing",
+    State.Paused: "paused",
+    State.Starting: "buffering",
+    State.Cued: "cued",
+    State.Advertisement: "ad",
+    State.AdSkipped: "ad",
+}
+
+
+class _Listener(EventListener):
+    def __init__(self, mgr: "LoungeManager"):
+        super().__init__()
+        self.mgr = mgr
+
+    async def playback_state_changed(self, e: PlaybackStateEvent) -> None:
+        self.mgr._set(state=STATE_NAMES.get(e.state, "unknown"),
+                      current_time=e.current_time, duration=e.duration)
+
+    async def now_playing_changed(self, e: NowPlayingEvent) -> None:
+        upd: dict[str, Any] = {"state": STATE_NAMES.get(e.state, "unknown")}
+        if e.current_time is not None:
+            upd["current_time"] = e.current_time
+        if e.duration is not None:
+            upd["duration"] = e.duration
+        if e.video_id != self.mgr.status.get("video_id"):
+            upd["video_id"] = e.video_id
+            upd["title"] = upd["author"] = upd["channel_id"] = None
+            if e.video_id:
+                asyncio.create_task(self.mgr._on_new_video(e.video_id))
+        self.mgr._set(**upd)
+
+    async def volume_changed(self, e: VolumeChangedEvent) -> None:
+        self.mgr._set(volume=e.volume, muted=e.muted)
+
+    async def disconnected(self, e: DisconnectedEvent) -> None:
+        self.mgr._set(connected=False, error=f"Screen disconnected ({e.reason or 'no reason given'})")
+
+
+class LoungeManager:
+    def __init__(self) -> None:
+        self.api: Optional[YtLoungeApi] = None
+        self._task: Optional[asyncio.Task] = None
+        self.meta: dict[str, dict] = {}  # video id -> {title, author, channel_id, author_url}
+        self.favorites = Favorites(DATA_DIR)
+        self.history = History(DATA_DIR)
+        self.resolver = None  # set by main: async (url) -> channel id
+        self._http: Optional[aiohttp.ClientSession] = None
+        self.status: dict[str, Any] = self._blank_status()
+
+    @staticmethod
+    def _blank_status() -> dict[str, Any]:
+        return {
+            "paired": False, "connected": False, "screen_name": None, "error": None,
+            "video_id": None, "title": None, "author": None, "channel_id": None,
+            "state": "stopped", "current_time": 0.0, "duration": 0.0,
+            "volume": None, "muted": False, "updated_at": time.time(),
+        }
+
+    def _set(self, **kw: Any) -> None:
+        self.status.update(kw)
+        self.status["updated_at"] = time.time()
+
+    # ---------- lifecycle ----------
+    async def start(self) -> None:
+        self._http = aiohttp.ClientSession()
+        self.api = YtLoungeApi(DEVICE_NAME, _Listener(self), logger=log)
+        await self.api.__aenter__()
+        if AUTH_FILE.exists():
+            try:
+                self.api.load_auth_state(json.loads(AUTH_FILE.read_text()))
+                self._set(paired=self.api.paired())
+            except Exception:
+                log.exception("Could not load saved pairing; ignoring it")
+        self._restart_loop()
+
+    async def stop(self) -> None:
+        if self._task:
+            self._task.cancel()
+        if self.api:
+            await self.api.close()
+        if self._http:
+            await self._http.close()
+
+    def _restart_loop(self) -> None:
+        if self._task and not self._task.done():
+            self._task.cancel()
+        self._task = asyncio.create_task(self._run())
+
+    def _save_auth(self) -> None:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        AUTH_FILE.write_text(json.dumps(self.api.store_auth_state()))
+
+    async def _run(self) -> None:
+        """Connect, long-poll for events, and reconnect forever."""
+        api = self.api
+        backoff = 2
+        while True:
+            if not api.paired():
+                self._set(connected=False)
+                return  # nothing to do until someone pairs
+            try:
+                if not api.linked():
+                    await api.refresh_auth()
+                if not api.connected():
+                    ok = await api.connect()
+                    if not ok:  # token probably expired, refresh once and retry
+                        await api.refresh_auth()
+                        ok = await api.connect()
+                    if not ok:
+                        raise RuntimeError("Screen refused the connection. Is the youtube.com/tv tab open?")
+                    self._save_auth()
+                    try:
+                        name = api.screen_name
+                    except Exception:
+                        name = None
+                    self._set(connected=True, error=None, screen_name=name)
+                    backoff = 2
+                    await api.get_now_playing()
+                await api.subscribe()  # blocks until the long-poll ends
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # network blip, tab closed, etc.
+                log.warning("Lounge loop error: %s", e)
+                self._set(connected=api.connected(), error=str(e) or e.__class__.__name__)
+                await asyncio.sleep(backoff)
+                backoff = min(backoff * 2, 30)
+
+    # ---------- pairing ----------
+    async def pair(self, code: str) -> None:
+        code = "".join(ch for ch in code if ch.isdigit())
+        if not code:
+            raise ValueError("Enter the code shown on the TV page")
+        if self._task:
+            self._task.cancel()
+        try:
+            ok = await self.api.pair(code)
+        except Exception:
+            ok = False
+        if not ok:
+            self._restart_loop()  # keep any previous pairing alive
+            raise ValueError("That code didn't work. Codes expire fast, so grab a fresh one.")
+        self._save_auth()
+        self.status = self._blank_status()
+        self._set(paired=True, screen_name=self.api._screen_name)
+        self._restart_loop()
+
+    async def unpair(self) -> None:
+        if self._task:
+            self._task.cancel()
+        try:
+            if self.api.connected():
+                await self.api.disconnect()
+        except Exception:
+            pass
+        AUTH_FILE.unlink(missing_ok=True)
+        # fresh api object = fresh device id
+        await self.api.close()
+        self.api = YtLoungeApi(DEVICE_NAME, _Listener(self), logger=log)
+        await self.api.__aenter__()
+        self.status = self._blank_status()
+
+    def reconnect(self) -> None:
+        self._restart_loop()
+
+    # ---------- commands ----------
+    def _require(self) -> YtLoungeApi:
+        if not self.api or not self.api.connected():
+            raise ConnectionError("Not connected to the TV page")
+        return self.api
+
+    async def command(self, name: str) -> None:
+        api = self._require()
+        fn = {
+            "play": api.play, "pause": api.pause, "next": api.next,
+            "previous": api.previous, "skip_ad": api.skip_ad,
+        }.get(name)
+        if not fn:
+            raise ValueError(f"Unknown command {name}")
+        await fn()
+
+    async def toggle(self) -> None:
+        await self.command("pause" if self.status.get("state") == "playing" else "play")
+
+    async def seek(self, seconds: float) -> None:
+        await self._require().seek_to(max(0.0, seconds))
+        self._set(current_time=max(0.0, seconds))
+
+    async def volume(self, level: int) -> None:
+        level = max(0, min(100, int(level)))
+        await self._require().set_volume(level)
+        self._set(volume=level)
+
+    async def play_video(self, video_id: str) -> None:
+        await self._require().play_video(video_id)
+
+    async def queue_video(self, video_id: str) -> None:
+        # addVideo appends to the screen's queue (same as "Add to queue" on the phone)
+        await self._require()._command("addVideo", {"videoId": video_id})
+
+    async def dpad(self, key: str) -> None:
+        await self._require().send_dpad_command(DpadCommand(key.upper()))
+
+    # ---------- metadata & history ----------
+    def remember(self, vid: str, **info: Any) -> None:
+        """Cache what we know about a video (search/channel results call this)."""
+        m = self.meta.setdefault(vid, {})
+        m.update({k: v for k, v in info.items() if v})
+
+    async def _on_new_video(self, vid: str) -> None:
+        m = self.meta.setdefault(vid, {})
+        if not m.get("title") or not m.get("author_url") and not m.get("channel_id"):
+            try:
+                url = f"https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v={vid}&format=json"
+                async with self._http.get(url, timeout=aiohttp.ClientTimeout(total=8)) as r:
+                    if r.status == 200:
+                        d = await r.json()
+                        m.setdefault("title", d.get("title"))
+                        m.setdefault("author", d.get("author_name"))
+                        m["author_url"] = d.get("author_url")
+            except Exception:
+                log.debug("oEmbed lookup failed for %s", vid)
+        if self.status.get("video_id") == vid:
+            self._set(title=m.get("title"), author=m.get("author"), channel_id=m.get("channel_id"))
+        self.history.add(vid, m.get("title"), m.get("author"), m.get("channel_id"))
+        # find the channel id from the author's @handle so "view channel" works for anything playing
+        if not m.get("channel_id") and m.get("author_url") and self.resolver:
+            cid = await self.resolver(m["author_url"])
+            if cid:
+                m["channel_id"] = cid
+                if self.status.get("video_id") == vid:
+                    self._set(channel_id=cid)
+                self.history.add(vid, m.get("title"), m.get("author"), cid)
