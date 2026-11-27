@@ -38,7 +38,7 @@ if [ ! -f "$APP/env" ]; then
     port="$(sed -n 's/.*--port \([0-9]*\).*/\1/p' /etc/systemd/system/ytremote.service | head -1)"
   {
     echo "YTBUDDY_PORT=${port:-8090}"
-    [ -n "${YTBUDDY_NAME:-}" ] && echo "YTBUDDY_NAME=${YTBUDDY_NAME}"
+    if [ -n "${YTBUDDY_NAME:-}" ]; then echo "YTBUDDY_NAME=\"${YTBUDDY_NAME}\""; fi
   } > "$APP/env"
 fi
 
@@ -68,8 +68,8 @@ systemctl enable yt-buddy >/dev/null 2>&1
 /usr/local/bin/yt-buddy-update
 echo check > "$APP/update/request"
 
-. "$APP/env"
-say "YT Buddy is running: http://$(hostname -I | awk '{print $1}'):${YTBUDDY_PORT:-8090}"
+port="$(sed -n 's/^YTBUDDY_PORT=//p' "$APP/env" | tr -dc '0-9')"
+say "YT Buddy is running: http://$(hostname -I | awk '{print $1}'):${port:-8090}"
 cat <<DONE
    Update:    ⚙ → Updates in the app, or:  /usr/local/bin/yt-buddy-update
    Settings:  $APP/env (port, the name the TV shows), then: systemctl restart yt-buddy
