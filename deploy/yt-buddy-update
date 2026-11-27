@@ -8,7 +8,10 @@ SRC=/opt/yt-buddy-src
 APP=/opt/yt-buddy
 cd "$SRC"
 before="$(git rev-parse HEAD)"
-git pull -q --ff-only
+branch="$(git rev-parse --abbrev-ref HEAD)"
+# fetch + merge instead of "git pull": pull can trip over git config ("Cannot fast-forward to multiple branches")
+git fetch -q origin "$branch"
+git merge -q --ff-only "origin/$branch"
 echo "==> Installing $(git rev-parse --short HEAD) (was ${before:0:7})"
 
 [ -x "$APP/venv/bin/python" ] || python3 -m venv "$APP/venv"

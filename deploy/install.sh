@@ -23,7 +23,9 @@ apt-get install -y -qq git curl ca-certificates python3 python3-venv >/dev/null
 
 say "Getting YT Buddy from GitHub"
 if [ -d "$SRC/.git" ]; then
-  git -C "$SRC" pull -q --ff-only
+  git -C "$SRC" fetch -q origin "$BRANCH"
+  git -C "$SRC" checkout -q "$BRANCH"
+  git -C "$SRC" merge -q --ff-only "origin/$BRANCH"
 else
   git clone -q --branch "$BRANCH" "https://github.com/${REPO}.git" "$SRC"
 fi
