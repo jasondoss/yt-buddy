@@ -19,6 +19,8 @@ from .search import CLIENT_VERSION, _enrich, _parse, _text, _walk, no_shorts
 log = logging.getLogger("ytbuddy.channels")
 
 BROWSE_URL = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false"
+PLAYER_URL = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
+NEXT_URL = "https://www.youtube.com/youtubei/v1/next?prettyPrint=false"
 RESOLVE_URL = "https://www.youtube.com/youtubei/v1/navigation/resolve_url?prettyPrint=false"
 RSS_URL = "https://www.youtube.com/feeds/videos.xml?channel_id={}"
 VIDEOS_TAB = "EgZ2aWRlb3PyBgQKAjoA"  # protobuf for the channel's "Videos" tab
@@ -201,3 +203,64 @@ async def subs_feed(http: aiohttp.ClientSession, favorites: list[dict], per_chan
             v["published"] = _ago(v["ts"])
             v["age_s"] = int(time.time() - v["ts"])
     return {"videos": videos[:limit], "failed": failed}
+
+
+# ---------- one video's details (for "now playing") ----------
+_details_cache: dict[str, dict] = {}
+
+
+async def video_details(http: aiohttp.ClientSession, vid: str) -> dict:
+    """{"published": ISO date/datetime or None, "published_text": str or None, "views": int or None, "channel_id"}.
+
+    innertube "player" has the exact publish time; "next" has the date as text; yt-dlp is the last resort.
+    """
+    if vid in _details_cache:
+        return _details_cache[vid]
+    out: dict[str, Any] = {"published": None, "published_text": None, "views": None, "channel_id": None}
+    timeout = aiohttp.ClientTimeout(total=8)
+    try:
+        async with http.post(PLAYER_URL, json={"context": _CTX, "videoId": vid}, timeout=timeout) as r:
+            if r.status == 200:
+                d = await r.json()
+                mf = (d.get("microformat") or {}).get("playerMicroformatRenderer") or {}
+                live = mf.get("liveBroadcastDetails") or {}
+                out["published"] = live.get("startTimestamp") or mf.get("publishDate") or mf.get("uploadDate")
+                vd = d.get("videoDetails") or {}
+                if str(vd.get("viewCount", "")).isdigit():
+                    out["views"] = int(vd["viewCount"])
+                out["channel_id"] = vd.get("channelId") or mf.get("externalChannelId")
+    except Exception as e:
+        log.debug("player lookup failed for %s: %s", vid, e)
+    if not out["published"]:
+        try:
+            async with http.post(NEXT_URL, json={"context": _CTX, "videoId": vid}, timeout=timeout) as r:
+                if r.status == 200:
+                    d = await r.json()
+                    prim = next(_walk(d, "videoPrimaryInfoRenderer"), {}) or {}
+                    out["published_text"] = _text(prim.get("dateText")) or _text(prim.get("relativeDateText"))
+        except Exception as e:
+            log.debug("next lookup failed for %s: %s", vid, e)
+    if not out["published"] and not out["published_text"]:
+        try:
+            info = await asyncio.to_thread(_ytdlp_video, vid)
+            ts = info.get("release_timestamp") or info.get("timestamp")
+            if ts:
+                out["published"] = datetime.fromtimestamp(ts, timezone.utc).isoformat()
+            elif info.get("upload_date"):
+                u = info["upload_date"]
+                out["published"] = f"{u[:4]}-{u[4:6]}-{u[6:]}"
+            out["views"] = out["views"] or info.get("view_count")
+            out["channel_id"] = out["channel_id"] or info.get("channel_id")
+        except Exception as e:
+            log.debug("yt-dlp lookup failed for %s: %s", vid, e)
+    if out["published"] or out["published_text"]:
+        _details_cache[vid] = out
+    return out
+
+
+def _ytdlp_video(vid: str) -> dict:
+    import yt_dlp
+
+    opts = {"quiet": True, "skip_download": True, "noplaylist": True}
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        return ydl.extract_info(f"https://www.youtube.com/watch?v={vid}", download=False, process=False) or {}

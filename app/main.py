@@ -1,5 +1,6 @@
 """YT Buddy: a web remote for a youtube.com/tv tab."""
 
+import asyncio
 import json
 import logging
 import os
@@ -16,7 +17,7 @@ from typing import Optional
 
 from .lounge import LoungeManager
 from .search import search as yt_search
-from .channels import get_channel, resolve_channel, subs_feed
+from .channels import get_channel, resolve_channel, subs_feed, video_details
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("pyytlounge").setLevel(logging.WARNING)
@@ -29,6 +30,9 @@ mgr = LoungeManager()
 async def lifespan(_app: FastAPI):
     await mgr.start()
     mgr.resolver = lambda url: resolve_channel(mgr._http, url)
+    mgr.details = lambda vid: video_details(mgr._http, vid)
+    if mgr.status.get("video_id"):
+        asyncio.create_task(mgr._load_details(mgr.status["video_id"]))
     yield
     await mgr.stop()
 

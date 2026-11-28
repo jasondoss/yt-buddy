@@ -171,6 +171,7 @@
   .sheet-list button { border-radius: 99px; padding: 8px 14px; }
   .sheet-list button.cur { background: var(--accent); border-color: var(--accent); font-weight: 600; }
   .sheet-box .row { margin-top: 8px; }
+  .pub { margin-top: 3px; font-size: 12px; }
   .x { flex: 0 0 auto !important; width: 34px; color: var(--dim); }
 </style>
 </head>
@@ -295,6 +296,7 @@
         <div id="thumb" class="thumb"></div>
         <div id="title" class="title"></div>
         <div id="author" class="author"></div>
+        <div id="pubLine" class="author pub"></div>
         <div id="npActs" class="np-actions hidden">
           <button id="npChannel">View channel</button>
           <button id="npStar" class="star">☆ Save channel</button>
@@ -428,6 +430,7 @@ function render() {
     if ($("thumb").style.backgroundImage !== bg) $("thumb").style.backgroundImage = bg;
     $("title").textContent = S.title || S.video_id;
     $("author").textContent = S.author || "";
+    $("pubLine").textContent = pubText(S);
     $("npActs").classList.toggle("hidden", !S.channel_id);
     const fav = !!(S.channel_id && favIds.has(S.channel_id));
     $("npStar").classList.toggle("on", fav);
@@ -926,6 +929,34 @@ $("chQueueAll").onclick = () => playList(chData?.videos || [], false);
 
 $("npChannel").onclick = () => openChannel(S.channel_id, S.author);
 $("npStar").onclick = () => toggleFav(S.channel_id, S.author, null);
+
+// ---------- when the playing video was published ----------
+function relAgo(ms) {
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  for (const [n, u] of [[31536000, "year"], [2592000, "month"], [604800, "week"], [86400, "day"], [3600, "hour"], [60, "minute"]])
+    if (s >= n) { const k = Math.floor(s / n); return `${k} ${u}${k > 1 ? "s" : ""} ago`; }
+  return "just now";
+}
+function shortViews(n) {
+  if (n == null) return "";
+  for (const [d, u] of [[1e9, "B"], [1e6, "M"], [1e3, "K"]]) if (n >= d) return `${+(n / d).toFixed(n >= 10 * d ? 0 : 1)}${u} views`;
+  return `${n} view${n === 1 ? "" : "s"}`;
+}
+function pubText(st) {
+  const parts = [];
+  if (st.published) {
+    const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(st.published);
+    const d = new Date(dateOnly ? st.published + "T12:00:00" : st.published);
+    if (!isNaN(d)) {
+      const sameYear = d.getFullYear() === new Date().getFullYear();
+      let txt = d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) });
+      if (!dateOnly) txt += " · " + d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+      parts.push(txt, dateOnly && Date.now() - d < 86400e3 ? "today" : relAgo(d.getTime()));
+    }
+  } else if (st.published_text) parts.push(st.published_text);
+  if (st.views != null) parts.push(shortViews(st.views));
+  return parts.length ? "📅 " + parts.join(" · ") : "";
+}
 
 // ---------- up next / queue ----------
 let upKey = "";
