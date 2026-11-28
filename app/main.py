@@ -307,7 +307,8 @@ async def clear_watched():
 # ---------- dislikes (just for you: YouTube never hears about them) ----------
 @app.get("/api/dislikes")
 async def dislikes():
-    return list(mgr.dislikes.data)
+    """{video id: level} where 1 = 🤮 and 2 = 💩."""
+    return mgr.dislikes.levels()
 
 
 class DislikeBody(BaseModel):
@@ -317,12 +318,13 @@ class DislikeBody(BaseModel):
 
 
 @app.post("/api/dislikes/{vid}")
-async def dislike(vid: str, b: Optional[DislikeBody] = None):
+async def dislike(vid: str, level: int = 1, b: Optional[DislikeBody] = None):
+    """level 1 = 🤮, 2 = 💩."""
     vid = parse_video_id(vid)
     m, b = mgr.meta.get(vid, {}), b or DislikeBody()
-    mgr.dislikes.add(vid, title=b.title or m.get("title"), channel=b.channel or m.get("author"),
+    mgr.dislikes.add(vid, level, title=b.title or m.get("title"), channel=b.channel or m.get("author"),
                      channel_id=b.channel_id or m.get("channel_id"))
-    return list(mgr.dislikes.data)
+    return mgr.dislikes.levels()
 
 
 @app.get("/api/dislikes/shame")
@@ -337,7 +339,7 @@ async def hall_of_shame():
 @app.delete("/api/dislikes/{vid}")
 async def undislike(vid: str):
     mgr.dislikes.remove(vid)
-    return list(mgr.dislikes.data)
+    return mgr.dislikes.levels()
 
 
 # ---------- history ----------

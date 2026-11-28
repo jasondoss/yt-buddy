@@ -196,17 +196,18 @@ class Later(JsonStore):
 
 
 class Dislikes(JsonStore):
-    """Videos you've hurled on: {video id: when}, plus what they were (dislikes_info.json) for the Hall of Shame.
-    Purely for your own satisfaction."""
+    """Videos you've hurled on: {video id: when}, plus what they were and how bad (dislikes_info.json:
+    level 1 = 🤮, 2 = 💩) for the Hall of Shame. Purely for your own satisfaction."""
 
     def __init__(self, data_dir: Path):
         super().__init__(data_dir / "dislikes.json", {})
         self.info = JsonStore(data_dir / "dislikes_info.json", {})
 
-    def add(self, vid: str, **info: Any) -> None:
+    def add(self, vid: str, level: int = 1, **info: Any) -> None:
         self.data[vid] = time.time()
         known = self.info.data.get(vid, {})
         known.update({k: v for k, v in info.items() if v})
+        known["level"] = 2 if level >= 2 else 1
         self.info.data[vid] = known
         self.info.save()
         self.save()
@@ -219,18 +220,25 @@ class Dislikes(JsonStore):
             known.update(new)
             self.info.save()
 
+    def levels(self) -> dict[str, int]:
+        return {vid: self.info.data.get(vid, {}).get("level", 1) for vid in self.data}
+
     def shame(self) -> dict:
         videos = [{"id": vid, "at": at, **self.info.data.get(vid, {})}
                   for vid, at in sorted(self.data.items(), key=lambda kv: kv[1], reverse=True)]
         by: dict[str, dict] = {}
         for v in videos:
             key = v.get("channel_id") or v.get("channel") or "?"
-            c = by.setdefault(key, {"channel": v.get("channel") or "Unknown channel",
-                                    "channel_id": v.get("channel_id"), "count": 0, "last": 0})
+            c = by.setdefault(key, {"channel": v.get("channel") or "Unknown channel", "channel_id": v.get("channel_id"),
+                                    "count": 0, "vomit": 0, "poop": 0, "score": 0, "last": 0})
+            v.setdefault("level", 1)
             c["count"] += 1
+            c["poop" if v["level"] >= 2 else "vomit"] += 1
+            c["score"] += 2 if v["level"] >= 2 else 1  # 💩 counts double
             c["last"] = max(c["last"], v["at"])
-        ranking = sorted(by.values(), key=lambda c: (-c["count"], -c["last"]))
-        return {"total": len(videos), "channels": ranking, "videos": videos}
+        ranking = sorted(by.values(), key=lambda c: (-c["score"], -c["last"]))
+        poop = sum(1 for v in videos if v["level"] >= 2)
+        return {"total": len(videos), "poop": poop, "channels": ranking, "videos": videos}
 
     def remove(self, vid: str) -> None:
         self.data.pop(vid, None)

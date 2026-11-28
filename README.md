@@ -12,7 +12,8 @@ and it's a lot nicer to browse with than the YouTube app.
 - **⋮ menu** on every video: save for later, save/unsave its channel, go to channel, copy link, dislike
 - **Save for later** list (marks videos watched when they play; Play all, Clear watched)
 - **Channel pages** with Latest / Popular
-- **🤮 Dislike**: purely therapeutic. YouTube never hears about it, but the thumbnail gets splattered
+- **🤮 Dislike**: purely therapeutic. YouTube never hears about it, but the thumbnail gets splattered.
+  Tap again for 💩 (the really bad ones), a third time to clean it up. See the 🤮 Hall of Shame in History
 - **History** of everything that plays on the TV, even videos started from the phone app
 - **Remote**: play/pause, next/previous, seek, volume, play a pasted link, D-pad for the TV interface
 - **Updates itself** from GitHub: ⚙ → Updates (it also checks once a day and shows **↑ Update** when there's something new)
@@ -98,7 +99,7 @@ After editing `env`: `systemctl restart yt-buddy`. Logs: `journalctl -u yt-buddy
 | POST | /api/later/clear-watched | – |
 | GET | /api/dislikes | – |
 | GET | /api/dislikes/shame | – (🤮 Hall of Shame: total, worst channels, every video) |
-| POST / DELETE | /api/dislikes/{id} | – 🤮 |
+| POST / DELETE | /api/dislikes/{id}[?level=2] | – (1 = 🤮, 2 = 💩) |
 | GET / DELETE | /api/history | – |
 | DELETE | /api/history/{played_at} | – |
 | GET | /api/update | – (version + updater status) |

@@ -233,6 +233,43 @@
     animation: grow .7s cubic-bezier(.3,1.3,.5,1) both; animation-delay: var(--d); }
   @keyframes grow { from { transform: scaleX(0); } }
   .rank .n { flex: 0 0 auto; width: 28px; text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+  /* 💩 level */
+  .stinky::before { background: rgba(115, 75, 25, .45); }
+  .poop { position: absolute; inset: 0; font-size: 10px; }
+  .thumb .poop { font-size: 22px; } .mt3 .poop { font-size: 8px; }
+  .poop svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .poop .turd { position: absolute; left: 50%; bottom: 3%; font-size: 3.3em; line-height: 1; transform: translateX(-50%);
+    transform-origin: 50% 100%; filter: drop-shadow(0 .15em .2em rgba(0,0,0,.5)); }
+  .poop.fresh .turd { animation: plop .9s cubic-bezier(.4,0,.6,1) both; }
+  @keyframes plop {
+    0% { transform: translate(-50%, -320%) scale(.7) rotate(-20deg); opacity: 0; }
+    10% { opacity: 1; }
+    50% { transform: translate(-50%, 0) scale(1) rotate(0); }
+    62% { transform: translate(-50%, 0) scale(1.4, .55); }
+    78% { transform: translate(-50%, 0) scale(.9, 1.15); }
+    100% { transform: translate(-50%, 0) scale(1); }
+  }
+  .poop.fresh .blob { animation: splat .4s cubic-bezier(.2,1.7,.4,1) both; animation-delay: var(--d); }
+  .poop .stinks { overflow: visible; }
+  .poop .stink { opacity: 0; animation: stink 2.1s ease-in-out infinite; animation-delay: var(--d); transform-box: fill-box; }
+  .poop.fresh .stink { animation-delay: calc(var(--d) + .9s); }
+  @keyframes stink { 0% { opacity: 0; transform: translateY(6px); } 30% { opacity: .9; } 100% { opacity: 0; transform: translateY(-14px); } }
+  .poop .fly { position: absolute; left: 47%; bottom: 30%; font-size: 1.3em; line-height: 1; }
+  .poop .f1 { animation: orbit 2.6s linear infinite; }
+  .poop .f2 { animation: orbit 3.4s linear infinite reverse; --rad: 3.6em; }
+  .poop.fresh .fly { animation-delay: 1s; opacity: 0; animation-fill-mode: forwards; }
+  .poop.fresh .f1 { animation: orbit 2.6s linear 1s infinite, appear .3s 1s forwards; }
+  .poop.fresh .f2 { animation: orbit 3.4s linear 1.3s infinite reverse, appear .3s 1.3s forwards; }
+  @keyframes appear { to { opacity: 1; } }
+  @keyframes orbit {
+    0% { transform: rotate(0deg) translateX(var(--rad, 2.6em)) rotate(0deg) translateY(0); }
+    25% { transform: rotate(90deg) translateX(var(--rad, 2.6em)) rotate(-90deg) translateY(-.4em); }
+    50% { transform: rotate(180deg) translateX(var(--rad, 2.6em)) rotate(-180deg) translateY(.3em); }
+    75% { transform: rotate(270deg) translateX(var(--rad, 2.6em)) rotate(-270deg) translateY(-.2em); }
+    100% { transform: rotate(360deg) translateX(var(--rad, 2.6em)) rotate(-360deg) translateY(0); }
+  }
+  .rank .barf.has-poop { background: linear-gradient(90deg, #8fae1c, #c7cf3f 60%, #7a4e26); }
+  .rank .n { width: auto !important; min-width: 28px; white-space: nowrap; font-size: 13px; }
   .x { flex: 0 0 auto !important; width: 34px; color: var(--dim); }
 </style>
 </head>
@@ -532,10 +569,10 @@ function render() {
     $("title").textContent = S.title || S.video_id;
     $("author").textContent = S.author || "";
     $("pubLine").textContent = pubText(S);
-    const gross = hurled.has(S.video_id);
-    syncPuke($("thumb"), S.video_id, gross);
-    $("npPuke").textContent = gross ? "🧽 Clean it up" : "🤮 Dislike";
-    $("npSkip").classList.toggle("hidden", !gross);
+    const lvl = hurled.get(S.video_id) || 0;
+    syncPuke($("thumb"), S.video_id, lvl);
+    $("npPuke").textContent = HURL_LABEL[lvl];
+    $("npSkip").classList.toggle("hidden", !lvl);
     const lat = laterIds.has(S.video_id);
     $("npLater").textContent = lat ? "✓ Saved for later" : "🕒 Save for later";
     $("npLater").classList.toggle("on-later", lat);
@@ -716,9 +753,9 @@ function resultHTML(r, opts = {}) {
     ? `<span class="ch-link" data-cid="${esc(r.channel_id)}" data-cname="${esc(ch)}">${esc(ch)}</span>` : esc(ch);
   const thumb = r.thumb || `https://i.ytimg.com/vi/${r.id}/mqdefault.jpg`;
   vidInfo[r.id] = { ...(vidInfo[r.id] || {}), ...r };
-  const gross = hurled.has(r.id);
+  const lvl = hurled.get(r.id) || 0;
   return `<div class="res${opts.cls ? " " + opts.cls : ""}" data-id="${esc(r.id)}">
-    <div class="th${gross ? " gross" : ""}" style="background-image:url(${esc(thumb)})">${badge}${gross ? pukeHTML(r.id, false) : ""}</div>
+    <div class="th${lvl ? " gross" : ""}${lvl > 1 ? " stinky" : ""}" style="background-image:url(${esc(thumb)})">${badge}${lvl ? pukeHTML(r.id, false, lvl) : ""}</div>
     <div class="info">
       <div class="trow"><div class="t">${esc(r.title || r.id)}</div><button class="kebab" data-menu title="More">⋮</button></div>
       ${ch ? `<div class="m">${chHTML}</div>` : ""}
@@ -1190,15 +1227,15 @@ async function loadShame() {
   try {
     const sh = await api("/api/dislikes/shame");
     $("shameNum").textContent = sh.total;
-    $("shameSub").textContent = [...SHAME_SUBS].reverse().find(([n]) => sh.total >= n)[1];
-    const top = sh.channels[0]?.count || 1, medals = ["🥇", "🥈", "🥉"];
+    $("shameSub").textContent = [...SHAME_SUBS].reverse().find(([n]) => sh.total >= n)[1] + (sh.poop ? ` ${sh.poop} of them 💩.` : "");
+    const top = sh.channels[0]?.score || 1, medals = ["🥇", "🥈", "🥉"];
     $("shameRankCard").classList.toggle("hidden", !sh.channels.length);
     $("shameRank").innerHTML = sh.channels.slice(0, 10).map((c, i) => `<div class="rank">
       <span class="medal">${medals[i] || i + 1}</span>
       <span class="nm">${c.channel_id ? `<span class="ch-link" data-cid="${esc(c.channel_id)}" data-cname="${esc(c.channel)}">${esc(c.channel)}</span>` : esc(c.channel)}</span>
-      <span class="barw"><span class="barf" style="display:block;width:${(c.count / top * 100).toFixed(0)}%;--d:${(i * .08).toFixed(2)}s"></span></span>
-      <span class="n">${c.count}</span></div>`).join("");
-    $("shameList").innerHTML = sh.videos.map(v => resultHTML(v, { meta: "Hurled " + ago(v.at) })).join("");
+      <span class="barw"><span class="barf${c.poop ? " has-poop" : ""}" style="display:block;width:${(c.score / top * 100).toFixed(0)}%;--d:${(i * .08).toFixed(2)}s"></span></span>
+      <span class="n">${c.vomit ? `${c.vomit}🤮` : ""}${c.poop ? ` ${c.poop}💩` : ""}</span></div>`).join("");
+    $("shameList").innerHTML = sh.videos.map(v => resultHTML(v, { meta: (v.level > 1 ? "💩'd " : "Hurled ") + ago(v.at) })).join("");
     $("shameStatus").textContent = "Nothing here yet. Find something awful and hit 🤮.";
     $("shameStatus").classList.toggle("hidden", sh.total > 0);
   } catch (e) { toast(e.message); }
@@ -1269,14 +1306,15 @@ loadUpd();
 setInterval(loadUpd, 30 * 60e3);
 
 // ---------- 🤮 dislikes: purely therapeutic (YouTube never hears about them) ----------
-let hurled = new Set(), laterIds = new Set();
+let hurled = new Map(), laterIds = new Set();  // video id -> 1 (🤮) or 2 (💩)
+const HURL_LABEL = ["🤮 Dislike", "💩 It's worse", "🧽 Clean it up"];
 const vidInfo = {};
 function rng(seed) {  // tiny seeded random, so each video gets its own (repeatable) splatter
   let h = 1779033703 ^ seed.length;
   for (const c of seed) { h = Math.imul(h ^ c.charCodeAt(0), 3432918353); h = (h << 13) | (h >>> 19); }
   return () => { h = Math.imul(h ^ (h >>> 16), 2246822507); h = Math.imul(h ^ (h >>> 13), 3266489909); return ((h ^= h >>> 16) >>> 0) / 4294967296; };
 }
-function pukeHTML(id, fresh) {
+function pukeHTML(id, fresh, lvl = 1) {
   const r = rng(id), greens = ["#a8c22a", "#b9c932", "#c7cf3f", "#97b51f", "#d0c84a", "#8fae1c"], chunk = ["#f0d060", "#d39a3c", "#e6dd85", "#b9772f", "#f4e7a1"];
   const pick = a => a[Math.floor(r() * a.length)];
   let out = "", d = 0;
@@ -1301,40 +1339,66 @@ function pukeHTML(id, fresh) {
     for (let k = 0; k < 5; k++)  // and the chunky bits
       out += `<circle class="chunk" fill="${pick(chunk)}" cx="${(cx - R + r() * 2 * R).toFixed(1)}" cy="${(cy - R * .6 + r() * R * 1.2).toFixed(1)}" r="${(1 + r() * 2.2).toFixed(1)}" style="--d:${(+d + .05).toFixed(2)}s;--fx:${(-30 + r() * 60).toFixed(0)}px;--fy:${(-30 + r() * 20).toFixed(0)}px"/>`;
   }
-  return `<div class="puke${fresh ? " fresh" : ""}"><svg viewBox="0 0 160 90" preserveAspectRatio="none">${out}</svg><span class="emo">🤮</span></div>`;
+  return `<div class="puke${fresh ? " fresh" : ""}"><svg viewBox="0 0 160 90" preserveAspectRatio="none">${out}</svg><span class="emo">🤮</span>${lvl > 1 ? poopHTML(id, false) : ""}</div>`;
 }
-/** Put the splatter on (or wipe it off) one thumbnail element. */
-function syncPuke(el, id, on, fresh = false) {
+/** 💩 level: a pile dropped on top, a brown smear, stink lines and flies. */
+function poopHTML(id, fresh) {
+  const r = rng(id + "💩"), browns = ["#6b4423", "#7a4e26", "#5a3a1c", "#8a5a2b"];
+  let smear = "";
+  for (let k = 0; k < 9; k++)
+    smear += `<ellipse class="blob" style="--d:${(.55 + r() * .15).toFixed(2)}s" fill="${browns[k % 4]}" opacity=".9" cx="${(80 + (r() - .5) * 60).toFixed(1)}" cy="${(82 + (r() - .5) * 10).toFixed(1)}" rx="${(5 + r() * 12).toFixed(1)}" ry="${(2 + r() * 4).toFixed(1)}"/>`;
+  const stink = [0, 1, 2].map(i => `<path class="stink" style="--d:${(i * .7).toFixed(1)}s" d="M${62 + i * 18} 62 q 4 -6 0 -12 q -4 -6 0 -12 q 4 -6 0 -12" fill="none" stroke="#9fbf3a" stroke-width="2.2" stroke-linecap="round"/>`).join("");
+  return `<div class="poop${fresh ? " fresh" : ""}"><svg viewBox="0 0 160 90" preserveAspectRatio="none">${smear}</svg>
+    <svg class="stinks" viewBox="0 0 160 90">${stink}</svg>
+    <span class="turd">💩</span><span class="fly f1">🪰</span><span class="fly f2">🪰</span></div>`;
+}
+/** Put the splatter (lvl 1), the poop (lvl 2) on, or wipe it all off (lvl 0), for one thumbnail element. */
+function syncPuke(el, id, lvl, fresh = false) {
   if (!el) return;
-  const cur = el.querySelector(":scope > .puke");
-  if (on && (!cur || fresh)) {
-    cur?.remove();
-    el.insertAdjacentHTML("beforeend", pukeHTML(id, fresh));
-    el.classList.add("gross");
-    if (fresh) { el.classList.remove("retch"); void el.offsetWidth; el.classList.add("retch"); }
-  } else if (!on && cur && !cur.classList.contains("wipe")) {
-    el.classList.remove("gross");
-    cur.classList.add("wipe"); setTimeout(() => cur.remove(), 700);
+  const shake = () => { el.classList.remove("retch"); void el.offsetWidth; el.classList.add("retch"); };
+  let cur = el.querySelector(":scope > .puke:not(.wipe)");
+  if (!lvl) {
+    if (cur) { el.classList.remove("gross", "stinky"); cur.classList.add("wipe"); setTimeout(() => cur.remove(), 700); }
+    return;
   }
+  el.classList.add("gross");
+  if (!cur || (fresh && lvl === 1)) {
+    cur?.remove();
+    el.insertAdjacentHTML("beforeend", pukeHTML(id, fresh && lvl === 1, lvl === 1 || !fresh ? lvl : 1));
+    cur = el.querySelector(":scope > .puke:not(.wipe)");
+    if (fresh && lvl === 1) shake();
+  }
+  const poop = cur.querySelector(".poop");
+  if (lvl > 1 && !poop) {  // the upgrade: plop
+    cur.insertAdjacentHTML("beforeend", poopHTML(id, fresh));
+    if (fresh) setTimeout(shake, 450);
+  } else if (lvl === 1 && poop) poop.remove();
+  el.classList.toggle("stinky", lvl > 1);
 }
 const PUKE_LINES = ["Bleh. 🤮", "Hurled. Feel better?", "Disgusting. Noted.", "YouTube will never know. But you will.",
   "That one's going in the bin.", "Somebody get a mop.", "Ugh. Rinse and repeat.", "Your stomach has spoken."];
-async function setHurl(id, on) {
+const POOP_LINES = ["💩 Certified stinker.", "That's a number two.", "The flies have found it.", "💩 Officially garbage.",
+  "Somebody open a window.", "Not even the dog would watch this.", "Flush it. 🚽"];
+/** One more tap on a video: nothing → 🤮 → 💩 → clean. */
+const nextHurl = id => ((hurled.get(id) || 0) + 1) % 3;
+async function setHurl(id, lvl) {
   try {
     const v = vidInfo[id] || {}, cur = S?.video_id === id;
-    hurled = new Set(await api(`/api/dislikes/${encodeURIComponent(id)}`, on ? {
+    const res = await api(`/api/dislikes/${encodeURIComponent(id)}` + (lvl ? `?level=${lvl}` : ""), lvl ? {
       title: v.title || (cur ? S.title : null), channel: v.channel || (cur ? S.author : null),
-      channel_id: v.channel_id || (cur ? S.channel_id : null) } : null, on ? "POST" : "DELETE"));
-    if (!on && hview === "shame" && !$("histShame").classList.contains("hidden")) loadShame();
-    document.querySelectorAll(`.res[data-id="${CSS.escape(id)}"] .th`).forEach(el => syncPuke(el, id, on, on));
-    if (S?.video_id === id) syncPuke($("thumb"), id, on, on);
-    toast(on ? PUKE_LINES[Math.floor(Math.random() * PUKE_LINES.length)] + (hurled.size > 1 ? `  (#${hurled.size})` : "") : "🧽 All clean.");
+      channel_id: v.channel_id || (cur ? S.channel_id : null) } : null, lvl ? "POST" : "DELETE");
+    hurled = new Map(Object.entries(res));
+    if (hview === "shame" && !$("histShame").classList.contains("hidden")) loadShame();
+    document.querySelectorAll(`.res[data-id="${CSS.escape(id)}"] .th`).forEach(el => syncPuke(el, id, lvl, true));
+    if (cur) syncPuke($("thumb"), id, lvl, true);
+    const pick = a => a[Math.floor(Math.random() * a.length)];
+    toast(lvl === 1 ? pick(PUKE_LINES) + (hurled.size > 1 ? `  (#${hurled.size})` : "") : lvl === 2 ? pick(POOP_LINES) : "🧽 All clean.");
     render();
   } catch (e) { toast(e.message); }
 }
-$("npPuke").onclick = () => S?.video_id && setHurl(S.video_id, !hurled.has(S.video_id));
+$("npPuke").onclick = () => S?.video_id && setHurl(S.video_id, nextHurl(S.video_id));
 $("npSkip").onclick = async () => { try { await api("/api/cmd/next", {}); toast("Good riddance. ⏭"); setTimeout(poll, 600); } catch (e) { toast(e.message); } };
-api("/api/dislikes").then(l => { hurled = new Set(l); render(); }).catch(() => {});
+api("/api/dislikes").then(l => { hurled = new Map(Object.entries(l)); render(); }).catch(() => {});
 
 // ---------- save for later ----------
 let laterData = [];
@@ -1380,10 +1444,10 @@ async function copyText(t) {
 function videoMenu(id) {
   const v = vidInfo[id] || { id };
   const cid = v.channel_id, ch = v.channel || "this channel";
-  const fav = cid && favIds.has(cid), lat = laterIds.has(id), gross = hurled.has(id);
+  const fav = cid && favIds.has(cid), lat = laterIds.has(id), lvl = hurled.get(id) || 0;
   const item = (key, icon, label) => `<button data-m="${key}"><span class="i">${icon}</span><span>${label}</span></button>`;
   openSheet(`<div class="menu-head">
-      <div class="mt3${gross ? " gross" : ""}" style="background-image:url(https://i.ytimg.com/vi/${esc(id)}/mqdefault.jpg)">${gross ? pukeHTML(id, false) : ""}</div>
+      <div class="mt3${lvl ? " gross" : ""}${lvl > 1 ? " stinky" : ""}" style="background-image:url(https://i.ytimg.com/vi/${esc(id)}/mqdefault.jpg)">${lvl ? pukeHTML(id, false, lvl) : ""}</div>
       <div><div class="mh-t">${esc(v.title || id)}</div><div class="small muted">${esc(v.channel || "")}</div></div>
     </div>
     <div class="menu-list">
@@ -1393,7 +1457,7 @@ function videoMenu(id) {
       ${cid ? item("fav", fav ? "★" : "☆", `${fav ? "Unsave" : "Save"} channel: ${esc(ch)}`) : ""}
       ${cid ? item("chan", "📺", `Go to ${esc(ch)}`) : ""}
       ${item("copy", "🔗", "Copy link")}
-      ${item("puke", gross ? "🧽" : "🤮", gross ? "Clean it up (un-dislike)" : "Dislike")}
+      ${item("puke", ...[["🤮", "Dislike"], ["💩", "It's worse than that"], ["🧽", "Clean it up (un-dislike)"]][lvl])}
     </div>
     <button data-close class="more">Close</button>`);
   $("sheetBox").querySelectorAll("[data-m]").forEach(b => b.onclick = async () => {
@@ -1405,7 +1469,7 @@ function videoMenu(id) {
     else if (m === "fav") toggleFav(cid, v.channel, null);
     else if (m === "chan") openChannel(cid, v.channel);
     else if (m === "copy") toast(await copyText(`https://youtu.be/${id}`) ? "Link copied" : `https://youtu.be/${id}`);
-    else if (m === "puke") setTimeout(() => setHurl(id, !gross), 150);
+    else if (m === "puke") setTimeout(() => setHurl(id, nextHurl(id)), 150);
   });
 }
 
