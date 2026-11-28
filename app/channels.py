@@ -183,7 +183,7 @@ def _ytdlp_resolve(url: str) -> Optional[str]:
 
 
 async def subs_feed(http: aiohttp.ClientSession, favorites: list[dict], per_channel: int = 8,
-                    limit: int = 60, force: bool = False) -> dict:
+                    limit: int = 200, force: bool = False) -> dict:
     """Newest uploads across every favorite channel, newest first."""
     async def one(c: dict):
         try:

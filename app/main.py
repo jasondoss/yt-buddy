@@ -179,6 +179,7 @@ class FavBody(BaseModel):
     id: str
     name: Optional[str] = None
     avatar: Optional[str] = None
+    group: Optional[str] = None
 
 
 @app.get("/api/favorites")
@@ -190,7 +191,7 @@ async def favorites():
 async def add_favorite(b: FavBody):
     if not re.fullmatch(r"UC[A-Za-z0-9_-]{22}", b.id):
         raise HTTPException(400, "Bad channel id")
-    mgr.favorites.add(b.id, b.name, b.avatar)
+    mgr.favorites.add(b.id, b.name, b.avatar, b.group)
     return mgr.favorites.data
 
 
@@ -198,6 +199,63 @@ async def add_favorite(b: FavBody):
 async def remove_favorite(cid: str):
     mgr.favorites.remove(cid)
     return mgr.favorites.data
+
+
+# ---------- channel groups ----------
+class GroupBody(BaseModel):
+    name: str
+    new_name: Optional[str] = None
+
+
+class OrderBody(BaseModel):
+    groups: list[str]
+
+
+class MoveBody(BaseModel):
+    id: str
+    group: str = ""
+    index: Optional[int] = None
+
+
+def _subs(fn, *args):
+    try:
+        fn(*args)
+    except KeyError as e:
+        raise HTTPException(404, str(e).strip("'"))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return mgr.favorites.snapshot()
+
+
+@app.get("/api/subs")
+async def subs():
+    """Saved channels plus their groups, in display order."""
+    return mgr.favorites.snapshot()
+
+
+@app.post("/api/groups")
+async def create_group(b: GroupBody):
+    return _subs(mgr.favorites.create_group, b.name)
+
+
+@app.post("/api/groups/rename")
+async def rename_group(b: GroupBody):
+    return _subs(mgr.favorites.rename_group, b.name, b.new_name or "")
+
+
+@app.post("/api/groups/delete")
+async def delete_group(b: GroupBody):
+    return _subs(mgr.favorites.delete_group, b.name)
+
+
+@app.post("/api/groups/order")
+async def order_groups(b: OrderBody):
+    return _subs(mgr.favorites.order_groups, b.groups)
+
+
+@app.post("/api/subs/move")
+async def move_channel(b: MoveBody):
+    return _subs(mgr.favorites.move, b.id, b.group, b.index)
 
 
 @app.get("/api/feed")

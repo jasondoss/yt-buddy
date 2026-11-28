@@ -6,7 +6,9 @@ and it's a lot nicer to browse with than the YouTube app.
 
 - **Search** with filters (past hour / 24 hours / 2 days / week / month), sorting (newest, most viewed) and length
 - **Channels**: tap any channel name for its latest videos, with **Play all** / **Queue all**
-- **Subs**: save channels (☆) and get one combined "latest uploads" feed, with a Hide Shorts toggle
+- **Subs**: save channels (☆), sort them into your own groups (Financial, Music…), and get one combined
+  "latest uploads" feed you can filter by group
+- **No Shorts**, ever: they're filtered out of search, channels and the feed
 - **History** of everything that plays on the TV, even videos started from the phone app
 - **Remote**: play/pause, next/previous, seek, volume, play a pasted link, D-pad for the TV interface
 - **Updates itself** from GitHub: ⚙ → Updates (it also checks once a day and shows **↑ Update** when there's something new)
@@ -50,7 +52,7 @@ it was on.
 |---|---|
 | `/opt/yt-buddy-src` | this repo (git checkout the app runs from) |
 | `/opt/yt-buddy/venv` | Python packages |
-| `/opt/yt-buddy/data` | pairing, saved channels, history (`auth.json`, `favorites.json`, `history.json`) |
+| `/opt/yt-buddy/data` | pairing, saved channels, groups, history (`auth.json`, `favorites.json`, `groups.json`, `history.json`) |
 | `/opt/yt-buddy/env` | your settings: `YTBUDDY_PORT`, `YTBUDDY_NAME` (what the TV shows). Updates never overwrite it |
 | `/opt/yt-buddy/update` | updater request/status files |
 
@@ -77,6 +79,12 @@ After editing `env`: `systemctl restart yt-buddy`. Logs: `journalctl -u yt-buddy
 | GET | /api/resolve?url=@handle | – |
 | GET / POST | /api/favorites | `{"id": "UC…", "name": "…"}` |
 | DELETE | /api/favorites/{id} | – |
+| GET | /api/subs | – (saved channels + groups, in display order) |
+| POST | /api/groups | `{"name": "Financial"}` |
+| POST | /api/groups/rename | `{"name": "Financial", "new_name": "Money"}` |
+| POST | /api/groups/delete | `{"name": "Financial"}` (its channels become ungrouped) |
+| POST | /api/groups/order | `{"groups": ["Music", "Financial"]}` |
+| POST | /api/subs/move | `{"id": "UC…", "group": "Music", "index": 0}` (`""` = ungrouped, no index = end) |
 | GET | /api/feed[?refresh=true] | – (newest uploads from saved channels) |
 | GET / DELETE | /api/history | – |
 | DELETE | /api/history/{played_at} | – |

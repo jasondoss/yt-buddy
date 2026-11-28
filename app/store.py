@@ -26,27 +26,112 @@ class JsonStore:
 
 
 class Favorites(JsonStore):
-    """[{id, name, avatar, added}] in the order they were added."""
+    """Saved channels [{id, name, avatar, added, group}], in display order, plus the ordered list of groups.
+
+    group "" means ungrouped. Groups live in groups.json so favorites.json keeps its original shape.
+    """
 
     def __init__(self, data_dir: Path):
         super().__init__(data_dir / "favorites.json", [])
+        self._groups = JsonStore(data_dir / "groups.json", [])
 
+    # ----- channels -----
     def ids(self) -> set[str]:
         return {c["id"] for c in self.data}
 
-    def add(self, cid: str, name: Optional[str], avatar: Optional[str]) -> None:
+    def add(self, cid: str, name: Optional[str], avatar: Optional[str], group: Optional[str] = None) -> None:
         for c in self.data:
             if c["id"] == cid:  # already there: refresh name/avatar
                 c["name"] = name or c.get("name")
                 c["avatar"] = avatar or c.get("avatar")
                 break
         else:
-            self.data.append({"id": cid, "name": name or cid, "avatar": avatar, "added": time.time()})
+            g = self._find(group) or "" if group else ""
+            self.data.append({"id": cid, "name": name or cid, "avatar": avatar, "added": time.time(), "group": g})
         self.save()
 
     def remove(self, cid: str) -> None:
         self.data = [c for c in self.data if c["id"] != cid]
         self.save()
+
+    def move(self, cid: str, group: str, index: Optional[int] = None) -> None:
+        """Put a channel in `group` ("" = ungrouped) at position `index` within it (None = at the end)."""
+        group = self._find(group) or "" if group else ""
+        ch = next((c for c in self.data if c["id"] == cid), None)
+        if ch is None:
+            raise KeyError("That channel isn't saved")
+        rest = [c for c in self.data if c["id"] != cid]
+        ch["group"] = group
+        members = [i for i, c in enumerate(rest) if (c.get("group") or "") == group]
+        if index is None or index >= len(members):
+            pos = members[-1] + 1 if members else len(rest)
+        else:
+            pos = members[max(0, index)]
+        rest.insert(pos, ch)
+        self.data = rest
+        self.save()
+
+    # ----- groups -----
+    @property
+    def groups(self) -> list[str]:
+        return self._groups.data
+
+    def _find(self, name: str) -> Optional[str]:
+        name = (name or "").strip().lower()
+        return next((g for g in self.groups if g.lower() == name), None)
+
+    def create_group(self, name: str) -> str:
+        name = " ".join((name or "").split())[:40]
+        if not name:
+            raise ValueError("Give the group a name")
+        existing = self._find(name)
+        if existing:
+            return existing
+        self._groups.data.append(name)
+        self._groups.save()
+        return name
+
+    def rename_group(self, old: str, new: str) -> None:
+        old_name = self._find(old)
+        new = " ".join((new or "").split())[:40]
+        if not old_name:
+            raise KeyError("No such group")
+        if not new:
+            raise ValueError("Give the group a name")
+        clash = self._find(new)
+        if clash and clash != old_name:
+            raise ValueError(f'There\'s already a group called "{clash}"')
+        self._groups.data = [new if g == old_name else g for g in self.groups]
+        for c in self.data:
+            if c.get("group") == old_name:
+                c["group"] = new
+        self._groups.save()
+        self.save()
+
+    def delete_group(self, name: str) -> None:
+        """Delete a group; its channels become ungrouped (they stay saved)."""
+        name = self._find(name)
+        if not name:
+            return
+        self._groups.data = [g for g in self.groups if g != name]
+        for c in self.data:
+            if c.get("group") == name:
+                c["group"] = ""
+        self._groups.save()
+        self.save()
+
+    def order_groups(self, names: list[str]) -> None:
+        wanted = [g for g in (self._find(n) for n in names) if g]
+        self._groups.data = list(dict.fromkeys(wanted + self.groups))  # keep any it left out, at the end
+        self._groups.save()
+
+    def snapshot(self) -> dict:
+        known = set(self.groups)
+        for c in self.data:  # tidy: a channel in a group that no longer exists is ungrouped
+            if c.get("group") and c["group"] not in known:
+                c["group"] = ""
+            c.setdefault("group", "")
+        return {"groups": self.groups, "channels": self.data}
 
 
 class History(JsonStore):
