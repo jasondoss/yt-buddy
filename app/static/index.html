@@ -132,7 +132,7 @@
   body.wide .side-tabs { display: flex; grid-column: 3; grid-row: 1; margin-bottom: 0; }
   body.wide #tab-search, body.wide #tab-channel, body.wide #tab-settings { grid-column: 1; grid-row: 1 / 3; }
   body.wide #tab-player { grid-column: 2; grid-row: 1 / 3; }
-  body.wide #tab-subs, body.wide #tab-history { grid-column: 3; grid-row: 2; }
+  body.wide #tab-subs, body.wide #tab-later, body.wide #tab-history { grid-column: 3; grid-row: 2; }
   body.wide #remoteView > [id^="tab-"] { overflow-y: auto; min-height: 0; padding-right: 4px; scrollbar-width: thin; scrollbar-color: #333 transparent; }
   body.wide #remoteView > [id^="tab-"] > .card:last-child { margin-bottom: 0; }
   .qrow { display: flex; gap: 10px; align-items: center; padding: 6px 0; font-size: 13px; }
@@ -172,6 +172,54 @@
   .sheet-list button.cur { background: var(--accent); border-color: var(--accent); font-weight: 600; }
   .sheet-box .row { margin-top: 8px; }
   .pub { margin-top: 3px; font-size: 12px; }
+  /* ⋮ menu */
+  .trow { display: flex; gap: 4px; align-items: flex-start; }
+  .trow .t { flex: 1; min-width: 0; }
+  .kebab { flex: 0 0 auto; width: 28px; height: 28px; padding: 0; margin: -4px -6px 0 0; border: none; background: none;
+    color: var(--dim); font-size: 19px; line-height: 1; border-radius: 50%; }
+  .kebab:hover { background: #2a2a30; color: var(--text); }
+  .menu-head { display: flex; gap: 12px; margin-bottom: 14px; }
+  .menu-head .mt3 { flex: 0 0 112px; aspect-ratio: 16/9; border-radius: 8px; background: #111 center/cover; position: relative; overflow: hidden; }
+  .menu-head .mh-t { font-weight: 600; font-size: 14px; line-height: 1.3; }
+  .menu-list button { display: flex; gap: 12px; align-items: center; width: 100%; text-align: left; margin-bottom: 6px;
+    background: #222227; padding: 12px 14px; font-size: 15px; }
+  .menu-list button span.i { width: 22px; text-align: center; }
+  .res.watched { opacity: .55; }
+  .on-later { background: #16283a; border-color: #2d5a85; color: #9cc9f5; }
+  .puke-btn:active { transform: scale(.94) rotate(-3deg); }
+  .skip-btn { width: 100%; margin-top: 8px; background: #2f3a12; border-color: #5d7a12; color: #d9f27a; font-weight: 700;
+    animation: wobble 1.2s ease-in-out infinite; }
+  @keyframes wobble { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-1deg); } 75% { transform: rotate(1deg); } }
+  /* 🤮 the therapeutic dislike */
+  .th, .thumb { position: relative; overflow: hidden; }
+  .gross::before { content: ""; position: absolute; inset: 0; z-index: 0; pointer-events: none;
+    background: rgba(150, 175, 30, .35); mix-blend-mode: multiply; }
+  .puke { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+  .puke svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .puke .emo { position: absolute; right: 4%; top: 4%; font-size: clamp(14px, 18%, 40px); line-height: 1; filter: drop-shadow(0 2px 3px rgba(0,0,0,.6)); }
+  .thumb .puke .emo { font-size: 40px; }
+  .puke.fresh .emo { animation: heave 1.5s cubic-bezier(.3,1.4,.5,1) both; }
+  @keyframes heave {
+    0% { right: 50%; top: 50%; transform: translate(50%, -50%) scale(0); }
+    18% { right: 50%; top: 50%; transform: translate(50%, -50%) scale(2.6) rotate(-8deg); }
+    26% { transform: translate(50%, -50%) scale(2.2) rotate(9deg); }
+    34% { transform: translate(50%, -50%) scale(2.7) rotate(-6deg); }
+    42% { right: 50%; top: 50%; transform: translate(50%, -50%) scale(2.4) rotate(0); }
+    100% { right: 4%; top: 4%; transform: none; }
+  }
+  .puke .blob { transform-box: fill-box; transform-origin: center; }
+  .puke.fresh .blob { animation: splat .45s cubic-bezier(.2,1.7,.4,1) both; animation-delay: var(--d); }
+  @keyframes splat { from { transform: scale(0); opacity: 0; } 60% { opacity: 1; } to { transform: scale(1); opacity: 1; } }
+  .puke .drip { transform-box: fill-box; transform-origin: top; }
+  .puke.fresh .drip { animation: drip 2.4s cubic-bezier(.5,0,.8,.6) both; animation-delay: var(--d); }
+  @keyframes drip { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+  .puke.fresh .chunk { animation: fly .7s cubic-bezier(.2,.8,.4,1) both; animation-delay: var(--d); }
+  @keyframes fly { from { transform: translate(var(--fx), var(--fy)) scale(.2); opacity: 0; } to { transform: none; opacity: 1; } }
+  .retch { animation: retch .5s ease-in-out .15s 2; }
+  @keyframes retch { 0%, 100% { transform: none; } 20% { transform: translateX(-4px) rotate(-1deg); } 40% { transform: translateX(5px) rotate(1deg); }
+    60% { transform: translateX(-3px); } 80% { transform: translateX(2px); } }
+  .puke.wipe { animation: wipe .7s ease-in both; }
+  @keyframes wipe { to { clip-path: inset(0 0 0 100%); opacity: .2; } }
   .x { flex: 0 0 auto !important; width: 34px; color: var(--dim); }
 </style>
 </head>
@@ -205,10 +253,12 @@
       <button data-tab="search" class="active">Search</button>
       <button data-tab="player">Playing</button>
       <button data-tab="subs">Subs</button>
+      <button data-tab="later">Later</button>
       <button data-tab="history">History</button>
     </div>
     <div id="sideTabs" class="tabs side-tabs">
       <button data-side="subs" class="active">Subs</button>
+      <button data-side="later">Later</button>
       <button data-side="history">History</button>
     </div>
 
@@ -265,6 +315,16 @@
       </div>
     </div>
 
+    <div id="tab-later" class="hidden">
+      <div class="card">
+        <div class="sec-h"><h2>Saved for later</h2>
+          <span style="display:flex;gap:6px"><button id="laterPlayAll">▶ Play all</button><button id="laterClear">Clear watched</button></span>
+        </div>
+        <div id="laterList"></div>
+        <div id="laterStatus" class="spin hidden"></div>
+      </div>
+    </div>
+
     <div id="tab-history" class="hidden">
       <div class="card">
         <div class="sec-h"><h2>Recently played</h2><button id="histClear">Clear all</button></div>
@@ -282,6 +342,10 @@
           <button id="chStar" class="star">☆ Save</button>
         </div>
         <div class="row mt"><button id="chPlayAll" class="primary">▶ Play all</button><button id="chQueueAll">+ Queue all</button></div>
+        <div class="chips" id="chSort" style="margin-top:12px">
+          <button class="chip on" type="button" data-csort="latest">Latest</button>
+          <button class="chip" type="button" data-csort="popular">Popular</button>
+        </div>
       </div>
       <div class="card">
         <div id="chVids"></div>
@@ -301,6 +365,11 @@
           <button id="npChannel">View channel</button>
           <button id="npStar" class="star">☆ Save channel</button>
         </div>
+        <div class="np-actions">
+          <button id="npLater">🕒 Save for later</button>
+          <button id="npPuke" class="puke-btn">🤮 Dislike</button>
+        </div>
+        <button id="npSkip" class="skip-btn hidden">⏭ Skip this garbage</button>
         <div id="bar" class="bar"><div class="track"></div><div id="fill" class="fill"></div></div>
         <div class="times"><span id="tCur">0:00</span><span id="tDur">0:00</span></div>
       </div>
@@ -431,6 +500,13 @@ function render() {
     $("title").textContent = S.title || S.video_id;
     $("author").textContent = S.author || "";
     $("pubLine").textContent = pubText(S);
+    const gross = hurled.has(S.video_id);
+    syncPuke($("thumb"), S.video_id, gross);
+    $("npPuke").textContent = gross ? "🧽 Clean it up" : "🤮 Dislike";
+    $("npSkip").classList.toggle("hidden", !gross);
+    const lat = laterIds.has(S.video_id);
+    $("npLater").textContent = lat ? "✓ Saved for later" : "🕒 Save for later";
+    $("npLater").classList.toggle("on-later", lat);
     $("npActs").classList.toggle("hidden", !S.channel_id);
     const fav = !!(S.channel_id && favIds.has(S.channel_id));
     $("npStar").classList.toggle("on", fav);
@@ -515,9 +591,9 @@ document.querySelectorAll("[data-key]").forEach(b => b.onclick = () => api("/api
 
 
 // tabs: one at a time on a phone; Search | Playing | Subs/History side by side on a wide screen
-const TABS = ["search", "subs", "history", "player", "channel", "settings"];
-const SWIPE_ORDER = ["search", "player", "subs", "history"];
-const LEFT = ["search", "channel", "settings"], RIGHT = ["subs", "history"];
+const TABS = ["search", "subs", "later", "history", "player", "channel", "settings"];
+const SWIPE_ORDER = ["search", "player", "subs", "later", "history"];
+const LEFT = ["search", "channel", "settings"], RIGHT = ["subs", "later", "history"];
 const wide = matchMedia("(min-width: 1100px)");
 let prevTab = "search", leftTab = "search", rightTab = "subs";
 const isOverlay = t => t === "channel" || t === "settings";
@@ -544,6 +620,7 @@ function setTab(t, anim) {
   if (RIGHT.includes(t)) rightTab = t;
   if (t === "subs") { loadFavs(); loadFeed(); }
   if (t === "history") loadHist();
+  if (t === "later") loadLater();
   if (t === "settings") drawUpd();
   if (wide.matches) $("tab-" + t).scrollTop = 0; else window.scrollTo(0, 0);
   applyLayout(anim);
@@ -606,10 +683,12 @@ function resultHTML(r, opts = {}) {
   const chHTML = r.channel_id && !opts.noChannelLink
     ? `<span class="ch-link" data-cid="${esc(r.channel_id)}" data-cname="${esc(ch)}">${esc(ch)}</span>` : esc(ch);
   const thumb = r.thumb || `https://i.ytimg.com/vi/${r.id}/mqdefault.jpg`;
-  return `<div class="res" data-id="${esc(r.id)}">
-    <div class="th" style="background-image:url(${esc(thumb)})">${badge}</div>
+  vidInfo[r.id] = { ...(vidInfo[r.id] || {}), ...r };
+  const gross = hurled.has(r.id);
+  return `<div class="res${opts.cls ? " " + opts.cls : ""}" data-id="${esc(r.id)}">
+    <div class="th${gross ? " gross" : ""}" style="background-image:url(${esc(thumb)})">${badge}${gross ? pukeHTML(r.id, false) : ""}</div>
     <div class="info">
-      <div class="t">${esc(r.title || r.id)}</div>
+      <div class="trow"><div class="t">${esc(r.title || r.id)}</div><button class="kebab" data-menu title="More">⋮</button></div>
       ${ch ? `<div class="m">${chHTML}</div>` : ""}
       ${meta ? `<div class="m">${esc(meta)}</div>` : ""}
       <div class="acts"><button class="primary" data-act="play">Play</button><button data-act="queue">Queue</button>${opts.extra || ""}</div>
@@ -628,6 +707,8 @@ document.addEventListener("click", ev => {
   const link = ev.target.closest(".ch-link");
   if (link) { openChannel(link.dataset.cid, link.dataset.cname); return; }
   const row = ev.target.closest(".res"); if (!row) return;
+  if (ev.target.closest("[data-menu]")) { videoMenu(row.dataset.id); return; }
+  if (ev.target.closest("[data-ldel]")) { removeLater(row.dataset.id); return; }
   if (ev.target.closest("[data-hist]")) { removeHist(ev.target.closest("[data-hist]").dataset.hist); return; }
   const act = ev.target.closest("[data-act]");
   if (act) sendId(row.dataset.id, act.dataset.act === "queue");
@@ -888,16 +969,20 @@ $("addChForm").addEventListener("submit", async ev => {
 
 // ---------- channel page ----------
 let chData = null;
-async function openChannel(cid, nameHint) {
+let chSort = "latest";
+async function openChannel(cid, nameHint, sort = "latest") {
   if (!cid) return;
+  chSort = sort;
+  document.querySelectorAll("[data-csort]").forEach(b => b.classList.toggle("on", b.dataset.csort === sort));
   chData = { id: cid, name: nameHint || "", avatar: null, videos: [] };
   $("chName").textContent = nameHint || "Loading…";
   $("chAv").style.backgroundImage = ""; $("chAv").textContent = (nameHint || " ")[0].toUpperCase();
   $("chVids").innerHTML = ""; drawStar();
   $("chStatus").textContent = "Loading channel…"; $("chStatus").classList.remove("hidden");
-  setTab("channel");
+  if (tab !== "channel" && !(wide.matches && leftTab === "channel")) setTab("channel");
   try {
-    chData = await api(`/api/channel/${encodeURIComponent(cid)}`);
+    chData = await api(`/api/channel/${encodeURIComponent(cid)}?sort=${sort}`);
+    if (chSort !== sort || chData.id !== cid) return;  // they switched again while this loaded
     if (favIds.has(cid)) loadFavs();
     $("chName").textContent = chData.name;
     if (chData.avatar) { $("chAv").style.backgroundImage = `url(${chData.avatar})`; $("chAv").textContent = ""; }
@@ -905,6 +990,7 @@ async function openChannel(cid, nameHint) {
     $("chVids").innerHTML = chData.videos.map(v => resultHTML(v, { noChannelLink: true })).join("");
     $("chStatus").classList.toggle("hidden", chData.videos.length > 0);
     $("chStatus").textContent = "No videos found.";
+    if (chData.sort === "popular-recent") toast("Showing the most viewed of the recent uploads");
     drawStar(); render();
   } catch (e) { $("chStatus").textContent = e.message; }
 }
@@ -914,6 +1000,9 @@ function drawStar() {
 }
 $("chStar").onclick = async () => { await toggleFav(chData.id, chData.name, chData.avatar); drawStar(); };
 $("chBack").onclick = goBack;
+document.querySelectorAll("[data-csort]").forEach(b => b.onclick = () => {
+  if (b.dataset.csort !== chSort && chData?.id) openChannel(chData.id, chData.name, b.dataset.csort);
+});
 async function playList(vids, playFirst) {
   if (!vids.length) return;
   try {
@@ -1117,6 +1206,143 @@ $("setBack").onclick = goBack;
 $("updPill").onclick = () => setTab("settings");
 loadUpd();
 setInterval(loadUpd, 30 * 60e3);
+
+// ---------- 🤮 dislikes: purely therapeutic (YouTube never hears about them) ----------
+let hurled = new Set(), laterIds = new Set();
+const vidInfo = {};
+function rng(seed) {  // tiny seeded random, so each video gets its own (repeatable) splatter
+  let h = 1779033703 ^ seed.length;
+  for (const c of seed) { h = Math.imul(h ^ c.charCodeAt(0), 3432918353); h = (h << 13) | (h >>> 19); }
+  return () => { h = Math.imul(h ^ (h >>> 16), 2246822507); h = Math.imul(h ^ (h >>> 13), 3266489909); return ((h ^= h >>> 16) >>> 0) / 4294967296; };
+}
+function pukeHTML(id, fresh) {
+  const r = rng(id), greens = ["#a8c22a", "#b9c932", "#c7cf3f", "#97b51f", "#d0c84a", "#8fae1c"], chunk = ["#f0d060", "#d39a3c", "#e6dd85", "#b9772f", "#f4e7a1"];
+  const pick = a => a[Math.floor(r() * a.length)];
+  let out = "", d = 0;
+  const n = 5 + Math.floor(r() * 3);
+  for (let i = 0; i < n; i++) {
+    const cx = 10 + r() * 140, cy = 6 + r() * 50, R = 12 + r() * 16, col = pick(greens);
+    d = (0.25 + i * 0.12).toFixed(2);
+    let blob = "";  // a splat = a lumpy cluster of circles
+    for (let k = 0; k < 11; k++) {  // wide and flat, like it hit the screen
+      const a = r() * 6.28, dist = R * (0.3 + r() * 0.9);
+      blob += `<ellipse cx="${(cx + Math.cos(a) * dist * 1.3).toFixed(1)}" cy="${(cy + Math.sin(a) * dist * 0.55).toFixed(1)}" rx="${(R * (0.3 + r() * 0.4)).toFixed(1)}" ry="${(R * (0.22 + r() * 0.3)).toFixed(1)}"/>`;
+    }
+    for (let k = 0; k < 5; k++) {  // little satellite splashes around it
+      const a = r() * 6.28, dist = R * (1.3 + r() * 0.8);
+      blob += `<circle cx="${(cx + Math.cos(a) * dist * 1.3).toFixed(1)}" cy="${(cy + Math.sin(a) * dist * 0.6).toFixed(1)}" r="${(1 + r() * 2.5).toFixed(1)}"/>`;
+    }
+    out += `<g class="blob" fill="${col}" opacity=".92" style="--d:${d}s">${blob}<circle cx="${cx}" cy="${cy}" r="${(R * .55).toFixed(1)}"/></g>`;
+    for (let k = 0; k < Math.floor(r() * 3); k++) {  // drips running down
+      const x = cx - R * .8 + r() * R * 1.6, w = 1.6 + r() * 2.4, len = 6 + r() * Math.min(40, 92 - cy);
+      out += `<g class="drip" fill="${col}" style="--d:${(+d + .35 + r() * .3).toFixed(2)}s"><rect x="${x.toFixed(1)}" y="${cy.toFixed(1)}" width="${w.toFixed(1)}" height="${len.toFixed(1)}" rx="${(w / 2).toFixed(1)}"/><circle cx="${(x + w / 2).toFixed(1)}" cy="${(cy + len).toFixed(1)}" r="${(w * .9).toFixed(1)}"/></g>`;
+    }
+    for (let k = 0; k < 5; k++)  // and the chunky bits
+      out += `<circle class="chunk" fill="${pick(chunk)}" cx="${(cx - R + r() * 2 * R).toFixed(1)}" cy="${(cy - R * .6 + r() * R * 1.2).toFixed(1)}" r="${(1 + r() * 2.2).toFixed(1)}" style="--d:${(+d + .05).toFixed(2)}s;--fx:${(-30 + r() * 60).toFixed(0)}px;--fy:${(-30 + r() * 20).toFixed(0)}px"/>`;
+  }
+  return `<div class="puke${fresh ? " fresh" : ""}"><svg viewBox="0 0 160 90" preserveAspectRatio="none">${out}</svg><span class="emo">🤮</span></div>`;
+}
+/** Put the splatter on (or wipe it off) one thumbnail element. */
+function syncPuke(el, id, on, fresh = false) {
+  if (!el) return;
+  const cur = el.querySelector(":scope > .puke");
+  if (on && (!cur || fresh)) {
+    cur?.remove();
+    el.insertAdjacentHTML("beforeend", pukeHTML(id, fresh));
+    el.classList.add("gross");
+    if (fresh) { el.classList.remove("retch"); void el.offsetWidth; el.classList.add("retch"); }
+  } else if (!on && cur && !cur.classList.contains("wipe")) {
+    el.classList.remove("gross");
+    cur.classList.add("wipe"); setTimeout(() => cur.remove(), 700);
+  }
+}
+const PUKE_LINES = ["Bleh. 🤮", "Hurled. Feel better?", "Disgusting. Noted.", "YouTube will never know. But you will.",
+  "That one's going in the bin.", "Somebody get a mop.", "Ugh. Rinse and repeat.", "Your stomach has spoken."];
+async function setHurl(id, on) {
+  try {
+    hurled = new Set(await api(`/api/dislikes/${encodeURIComponent(id)}`, null, on ? "POST" : "DELETE"));
+    document.querySelectorAll(`.res[data-id="${CSS.escape(id)}"] .th`).forEach(el => syncPuke(el, id, on, on));
+    if (S?.video_id === id) syncPuke($("thumb"), id, on, on);
+    toast(on ? PUKE_LINES[Math.floor(Math.random() * PUKE_LINES.length)] + (hurled.size > 1 ? `  (#${hurled.size})` : "") : "🧽 All clean.");
+    render();
+  } catch (e) { toast(e.message); }
+}
+$("npPuke").onclick = () => S?.video_id && setHurl(S.video_id, !hurled.has(S.video_id));
+$("npSkip").onclick = async () => { try { await api("/api/cmd/next", {}); toast("Good riddance. ⏭"); setTimeout(poll, 600); } catch (e) { toast(e.message); } };
+api("/api/dislikes").then(l => { hurled = new Set(l); render(); }).catch(() => {});
+
+// ---------- save for later ----------
+let laterData = [];
+function setLater(list) { laterData = list; laterIds = new Set(list.map(v => v.id)); drawLater(); render(); }
+async function loadLater() { try { setLater(await api("/api/later")); } catch (e) { toast(e.message); } }
+function drawLater() {
+  const unwatched = laterData.filter(v => !v.watched), watched = laterData.filter(v => v.watched);
+  $("laterList").innerHTML = [...unwatched, ...watched].map(v => resultHTML(v, {
+    cls: v.watched ? "watched" : "",
+    meta: v.watched ? "✓ Watched" : "Saved " + ago(v.added),
+    extra: `<button class="x" data-ldel title="Remove">✕</button>`,
+  })).join("");
+  $("laterStatus").textContent = "Nothing saved. Use ⋮ → Save for later on any video.";
+  $("laterStatus").classList.toggle("hidden", laterData.length > 0);
+  $("laterPlayAll").disabled = !unwatched.length;
+  $("laterClear").classList.toggle("hidden", !watched.length);
+}
+async function toggleLater(id) {
+  const v = vidInfo[id] || { id };
+  try {
+    if (laterIds.has(id)) { setLater(await api(`/api/later/${encodeURIComponent(id)}`, null, "DELETE")); toast("Removed from Later"); }
+    else {
+      setLater(await api("/api/later", { id, title: v.title || (S?.video_id === id ? S.title : null), channel: v.channel || (S?.video_id === id ? S.author : null),
+        channel_id: v.channel_id || (S?.video_id === id ? S.channel_id : null), duration: v.duration || null }));
+      toast("🕒 Saved for later");
+    }
+  } catch (e) { toast(e.message); }
+}
+async function removeLater(id) { try { setLater(await api(`/api/later/${encodeURIComponent(id)}`, null, "DELETE")); } catch (e) { toast(e.message); } }
+$("laterClear").onclick = async () => { try { setLater(await api("/api/later/clear-watched", {})); } catch (e) { toast(e.message); } };
+$("laterPlayAll").onclick = () => playList(laterData.filter(v => !v.watched), true);
+$("npLater").onclick = () => S?.video_id && toggleLater(S.video_id);
+loadLater();
+
+// ---------- ⋮ menu on any video ----------
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); return true; } catch {}
+  const ta = document.createElement("textarea"); ta.value = t; ta.style.position = "fixed"; ta.style.opacity = "0";
+  document.body.appendChild(ta); ta.select();
+  let ok = false; try { ok = document.execCommand("copy"); } catch {}
+  ta.remove(); return ok;
+}
+function videoMenu(id) {
+  const v = vidInfo[id] || { id };
+  const cid = v.channel_id, ch = v.channel || "this channel";
+  const fav = cid && favIds.has(cid), lat = laterIds.has(id), gross = hurled.has(id);
+  const item = (key, icon, label) => `<button data-m="${key}"><span class="i">${icon}</span><span>${label}</span></button>`;
+  openSheet(`<div class="menu-head">
+      <div class="mt3${gross ? " gross" : ""}" style="background-image:url(https://i.ytimg.com/vi/${esc(id)}/mqdefault.jpg)">${gross ? pukeHTML(id, false) : ""}</div>
+      <div><div class="mh-t">${esc(v.title || id)}</div><div class="small muted">${esc(v.channel || "")}</div></div>
+    </div>
+    <div class="menu-list">
+      ${item("play", "▶", "Play now")}
+      ${item("queue", "＋", "Add to queue")}
+      ${item("later", lat ? "✓" : "🕒", lat ? "Remove from Save for later" : "Save for later")}
+      ${cid ? item("fav", fav ? "★" : "☆", `${fav ? "Unsave" : "Save"} channel: ${esc(ch)}`) : ""}
+      ${cid ? item("chan", "📺", `Go to ${esc(ch)}`) : ""}
+      ${item("copy", "🔗", "Copy link")}
+      ${item("puke", gross ? "🧽" : "🤮", gross ? "Clean it up (un-dislike)" : "Dislike")}
+    </div>
+    <button data-close class="more">Close</button>`);
+  $("sheetBox").querySelectorAll("[data-m]").forEach(b => b.onclick = async () => {
+    const m = b.dataset.m;
+    closeSheet();
+    if (m === "play") sendId(id, false);
+    else if (m === "queue") sendId(id, true);
+    else if (m === "later") toggleLater(id);
+    else if (m === "fav") toggleFav(cid, v.channel, null);
+    else if (m === "chan") openChannel(cid, v.channel);
+    else if (m === "copy") toast(await copyText(`https://youtu.be/${id}`) ? "Link copied" : `https://youtu.be/${id}`);
+    else if (m === "puke") setTimeout(() => setHurl(id, !gross), 150);
+  });
+}
 
 // first layout: columns on a wide screen, and load the Subs column there
 applyLayout();

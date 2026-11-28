@@ -161,3 +161,50 @@ class History(JsonStore):
     def clear(self) -> None:
         self.data = []
         self.save()
+
+
+class Later(JsonStore):
+    """"Save for later": [{id, title, channel, channel_id, duration, added, watched}] oldest first."""
+
+    def __init__(self, data_dir: Path):
+        super().__init__(data_dir / "later.json", [])
+
+    def has(self, vid: str) -> bool:
+        return any(v["id"] == vid for v in self.data)
+
+    def add(self, vid: str, **info: Any) -> None:
+        if self.has(vid):
+            return
+        keep = {k: info.get(k) for k in ("title", "channel", "channel_id", "duration")}
+        self.data.append({"id": vid, **keep, "added": time.time(), "watched": False})
+        self.save()
+
+    def remove(self, vid: str) -> None:
+        self.data = [v for v in self.data if v["id"] != vid]
+        self.save()
+
+    def mark_watched(self, vid: str) -> None:
+        for v in self.data:
+            if v["id"] == vid and not v.get("watched"):
+                v["watched"] = True
+                v["watched_at"] = time.time()
+                self.save()
+
+    def clear_watched(self) -> None:
+        self.data = [v for v in self.data if not v.get("watched")]
+        self.save()
+
+
+class Dislikes(JsonStore):
+    """Videos you've hurled on: {video id: when}. Purely for your own satisfaction."""
+
+    def __init__(self, data_dir: Path):
+        super().__init__(data_dir / "dislikes.json", {})
+
+    def add(self, vid: str) -> None:
+        self.data[vid] = time.time()
+        self.save()
+
+    def remove(self, vid: str) -> None:
+        self.data.pop(vid, None)
+        self.save()

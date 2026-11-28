@@ -22,7 +22,7 @@ from pyytlounge import (
 )
 from pyytlounge.models import DpadCommand
 
-from .store import Favorites, History
+from .store import Dislikes, Favorites, History, Later
 
 log = logging.getLogger("ytbuddy")
 
@@ -96,6 +96,8 @@ class LoungeManager:
         self.meta: dict[str, dict] = {}  # video id -> {title, author, channel_id, author_url}
         self.favorites = Favorites(DATA_DIR)
         self.history = History(DATA_DIR)
+        self.later = Later(DATA_DIR)
+        self.dislikes = Dislikes(DATA_DIR)
         self.resolver = None  # set by main: async (url) -> channel id
         self.details = None  # set by main: async (video id) -> {published, published_text, views, channel_id}
         self._http: Optional[aiohttp.ClientSession] = None
@@ -356,6 +358,7 @@ class LoungeManager:
         if self.status.get("video_id") == vid:
             self._set(title=m.get("title"), author=m.get("author"), channel_id=m.get("channel_id"))
         self.history.add(vid, m.get("title"), m.get("author"), m.get("channel_id"))
+        self.later.mark_watched(vid)
         # find the channel id from the author's @handle so "view channel" works for anything playing
         if not m.get("channel_id") and m.get("author_url") and self.resolver:
             cid = await self.resolver(m["author_url"])

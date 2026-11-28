@@ -157,9 +157,9 @@ def remember(videos: list[dict]) -> None:
 
 # ---------- channels ----------
 @app.get("/api/channel/{cid}")
-async def channel(cid: str):
+async def channel(cid: str, sort: str = "latest"):
     try:
-        data = await get_channel(mgr._http, cid)
+        data = await get_channel(mgr._http, cid, sort="popular" if sort == "popular" else "latest")
     except ValueError as e:
         raise HTTPException(400, str(e))
     except Exception as e:
@@ -267,6 +267,59 @@ async def feed(refresh: bool = False):
     res = await subs_feed(mgr._http, mgr.favorites.data, force=refresh)
     remember(res["videos"])
     return res
+
+
+# ---------- save for later ----------
+class LaterBody(BaseModel):
+    id: str
+    title: Optional[str] = None
+    channel: Optional[str] = None
+    channel_id: Optional[str] = None
+    duration: Optional[str] = None
+
+
+@app.get("/api/later")
+async def later():
+    return mgr.later.data
+
+
+@app.post("/api/later")
+async def add_later(b: LaterBody):
+    vid = parse_video_id(b.id)
+    m = mgr.meta.get(vid, {})
+    mgr.later.add(vid, title=b.title or m.get("title"), channel=b.channel or m.get("author"),
+                  channel_id=b.channel_id or m.get("channel_id"), duration=b.duration)
+    return mgr.later.data
+
+
+@app.delete("/api/later/{vid}")
+async def remove_later(vid: str):
+    mgr.later.remove(vid)
+    return mgr.later.data
+
+
+@app.post("/api/later/clear-watched")
+async def clear_watched():
+    mgr.later.clear_watched()
+    return mgr.later.data
+
+
+# ---------- dislikes (just for you: YouTube never hears about them) ----------
+@app.get("/api/dislikes")
+async def dislikes():
+    return list(mgr.dislikes.data)
+
+
+@app.post("/api/dislikes/{vid}")
+async def dislike(vid: str):
+    mgr.dislikes.add(parse_video_id(vid))
+    return list(mgr.dislikes.data)
+
+
+@app.delete("/api/dislikes/{vid}")
+async def undislike(vid: str):
+    mgr.dislikes.remove(vid)
+    return list(mgr.dislikes.data)
 
 
 # ---------- history ----------

@@ -9,6 +9,10 @@ and it's a lot nicer to browse with than the YouTube app.
 - **Subs**: save channels (☆), sort them into your own groups (Financial, Music…), and get one combined
   "latest uploads" feed you can filter by group
 - **No Shorts**, ever: they're filtered out of search, channels and the feed
+- **⋮ menu** on every video: save for later, save/unsave its channel, go to channel, copy link, dislike
+- **Save for later** list (marks videos watched when they play; Play all, Clear watched)
+- **Channel pages** with Latest / Popular
+- **🤮 Dislike**: purely therapeutic. YouTube never hears about it, but the thumbnail gets splattered
 - **History** of everything that plays on the TV, even videos started from the phone app
 - **Remote**: play/pause, next/previous, seek, volume, play a pasted link, D-pad for the TV interface
 - **Updates itself** from GitHub: ⚙ → Updates (it also checks once a day and shows **↑ Update** when there's something new)
@@ -52,7 +56,7 @@ it was on.
 |---|---|
 | `/opt/yt-buddy-src` | this repo (git checkout the app runs from) |
 | `/opt/yt-buddy/venv` | Python packages |
-| `/opt/yt-buddy/data` | pairing, saved channels, groups, history (`auth.json`, `favorites.json`, `groups.json`, `history.json`) |
+| `/opt/yt-buddy/data` | pairing, saved channels, groups, history, later, dislikes (`auth.json`, `favorites.json`, `groups.json`, `history.json`, `later.json`, `dislikes.json`) |
 | `/opt/yt-buddy/env` | your settings: `YTBUDDY_PORT`, `YTBUDDY_NAME` (what the TV shows). Updates never overwrite it |
 | `/opt/yt-buddy/update` | updater request/status files |
 
@@ -78,7 +82,7 @@ After editing `env`: `systemctl restart yt-buddy`. Logs: `journalctl -u yt-buddy
 | POST | /api/autoplay | `{"on": false}` |
 | POST | /api/dpad | `{"key": "UP\|DOWN\|LEFT\|RIGHT\|ENTER\|BACK"}` |
 | GET | /api/search?q=…&time=hour\|day\|2days\|week\|month&sort=newest\|views&length=short\|medium\|long&next=<token> | – |
-| GET | /api/channel/{UC…id} | – (latest ~15 videos) |
+| GET | /api/channel/{UC…id}[?sort=popular] | – (latest ~15 videos, or the most viewed) |
 | GET | /api/resolve?url=@handle | – |
 | GET / POST | /api/favorites | `{"id": "UC…", "name": "…"}` |
 | DELETE | /api/favorites/{id} | – |
@@ -89,6 +93,11 @@ After editing `env`: `systemctl restart yt-buddy`. Logs: `journalctl -u yt-buddy
 | POST | /api/groups/order | `{"groups": ["Music", "Financial"]}` |
 | POST | /api/subs/move | `{"id": "UC…", "group": "Music", "index": 0}` (`""` = ungrouped, no index = end) |
 | GET | /api/feed[?refresh=true] | – (newest uploads from saved channels) |
+| GET / POST | /api/later | `{"id": "<id or link>", "title": "…", "channel": "…"}` |
+| DELETE | /api/later/{id} | – |
+| POST | /api/later/clear-watched | – |
+| GET | /api/dislikes | – |
+| POST / DELETE | /api/dislikes/{id} | – 🤮 |
 | GET / DELETE | /api/history | – |
 | DELETE | /api/history/{played_at} | – |
 | GET | /api/update | – (version + updater status) |

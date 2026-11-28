@@ -24,6 +24,7 @@ NEXT_URL = "https://www.youtube.com/youtubei/v1/next?prettyPrint=false"
 RESOLVE_URL = "https://www.youtube.com/youtubei/v1/navigation/resolve_url?prettyPrint=false"
 RSS_URL = "https://www.youtube.com/feeds/videos.xml?channel_id={}"
 VIDEOS_TAB = "EgZ2aWRlb3PyBgQKAjoA"  # protobuf for the channel's "Videos" tab
+VIDEOS_POPULAR_OLD = "EgZ2aWRlb3MYASAAMAE%3D"  # older "Videos, sort=popular" params (fallback)
 CID_RE = re.compile(r"^UC[A-Za-z0-9_-]{22}$")
 NS = {"a": "http://www.w3.org/2005/Atom", "yt": "http://www.youtube.com/xml/schemas/2015",
       "media": "http://search.yahoo.com/mrss/"}
@@ -85,11 +86,34 @@ async def _rss(http: aiohttp.ClientSession, cid: str, use_cache: bool = True) ->
 
 
 # ---------- innertube ----------
-async def _browse(http: aiohttp.ClientSession, cid: str) -> dict:
-    body = {"context": _CTX, "browseId": cid, "params": VIDEOS_TAB}
-    async with http.post(BROWSE_URL, json=body, timeout=aiohttp.ClientTimeout(total=10)) as r:
+async def _post(http: aiohttp.ClientSession, body: dict) -> dict:
+    async with http.post(BROWSE_URL, json={"context": _CTX, **body}, timeout=aiohttp.ClientTimeout(total=10)) as r:
         r.raise_for_status()
-        data = await r.json()
+        return await r.json()
+
+
+def _sort_token(data: dict, label: str) -> Optional[str]:
+    """The continuation token behind the channel's "Latest / Popular / Oldest" chip called `label`."""
+    for key in ("chipCloudChipRenderer", "chipViewModel"):
+        for chip in _walk(data, key):
+            text = _text(chip.get("text")) or chip.get("text") or ""
+            if isinstance(text, str) and text.strip().lower() == label:
+                tok = next(_walk(chip, "token"), None)
+                if tok:
+                    return tok
+    return None
+
+
+async def _browse(http: aiohttp.ClientSession, cid: str, sort: str = "latest") -> dict:
+    data = await _post(http, {"browseId": cid, "params": VIDEOS_TAB})
+    head = data
+    if sort == "popular":
+        tok = _sort_token(data, "popular")
+        if tok:
+            data = await _post(http, {"continuation": tok})
+        else:
+            data = await _post(http, {"browseId": cid, "params": VIDEOS_POPULAR_OLD.replace("%3D", "=")})
+    meta = next(_walk(head, "channelMetadataRenderer"), {}) or {}
     meta = next(_walk(data, "channelMetadataRenderer"), {}) or {}
     name = meta.get("title")
     avatar = ((meta.get("avatar") or {}).get("thumbnails") or [{}])[0].get("url")
@@ -126,9 +150,12 @@ def _ytdlp_channel(cid: str, n: int) -> dict:
             "avatar": None, "videos": no_shorts(videos), "source": "yt-dlp"}
 
 
-async def get_channel(http: aiohttp.ClientSession, cid: str, limit: int = 15) -> dict:
+async def get_channel(http: aiohttp.ClientSession, cid: str, limit: int = 15, sort: str = "latest") -> dict:
+    """sort: "latest" or "popular" (most viewed of all time)."""
     if not CID_RE.match(cid):
         raise ValueError("That doesn't look like a channel ID")
+    if sort == "popular":
+        return await _popular(http, cid, max(limit, 30))
     errors = []
     for name, fn in (("innertube", lambda: _browse(http, cid)), ("rss", lambda: _rss(http, cid, False))):
         try:
@@ -143,6 +170,23 @@ async def get_channel(http: aiohttp.ClientSession, cid: str, limit: int = 15) ->
             errors.append(f"{name}: {e}")
     log.warning("Channel %s fell back to yt-dlp (%s)", cid, "; ".join(errors))
     data = await asyncio.to_thread(_ytdlp_channel, cid, limit)
+    return data
+
+
+async def _popular(http: aiohttp.ClientSession, cid: str, limit: int) -> dict:
+    try:
+        data = await _browse(http, cid, "popular")
+        if data["videos"]:
+            data["videos"].sort(key=lambda v: v.get("views_n") or 0, reverse=True)
+            data["videos"] = data["videos"][:limit]
+            data["sort"] = "popular"
+            return data
+    except Exception as e:
+        log.warning("Popular for %s failed (%s); sorting the latest by views instead", cid, e)
+    data = await get_channel(http, cid, limit=50)
+    data["videos"].sort(key=lambda v: v.get("views_n") or 0, reverse=True)
+    data["videos"] = data["videos"][:limit]
+    data["sort"] = "popular-recent"  # best we could do: the most viewed of the recent uploads
     return data
 
 
