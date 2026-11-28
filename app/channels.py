@@ -228,9 +228,32 @@ def _ytdlp_resolve(url: str) -> Optional[str]:
     return info.get("channel_id") or info.get("id")
 
 
+# video id -> (length text like "12:34", is live). Lengths never change, so this only grows.
+_durations: dict[str, tuple[Optional[str], bool]] = {}
+_DUR_MAX = 20000
+_dur_tried: dict[str, float] = {}  # video id -> when we last looked and found no length (premieres, etc.)
+_DUR_RETRY = 1800
+
+
+async def _learn_durations(http: aiohttp.ClientSession, cid: str) -> None:
+    """The RSS feed has no lengths; the channel's Videos page does. Remember them for every video on it."""
+    try:
+        data = await _post(http, {"browseId": cid, "params": VIDEOS_TAB})
+    except Exception as e:
+        log.debug("Couldn't get lengths for %s: %s", cid, e)
+        return
+    videos, _ = _parse(data)
+    for v in videos:
+        if v.get("duration") or v.get("live"):
+            _durations[v["id"]] = (v.get("duration"), bool(v.get("live")))
+    if len(_durations) > _DUR_MAX:  # trim the oldest entries
+        for k in list(_durations)[: len(_durations) - _DUR_MAX]:
+            del _durations[k]
+
+
 async def subs_feed(http: aiohttp.ClientSession, favorites: list[dict], per_channel: int = 8,
                     limit: int = 200, force: bool = False) -> dict:
-    """Newest uploads across every favorite channel, newest first."""
+    """Newest uploads across every favorite channel, newest first, with their lengths."""
     async def one(c: dict):
         try:
             return (await _rss(http, c["id"], use_cache=not force))["videos"][:per_channel]
@@ -240,7 +263,32 @@ async def subs_feed(http: aiohttp.ClientSession, favorites: list[dict], per_chan
 
     lists = await asyncio.gather(*(one(c) for c in favorites))
     failed = [c.get("name") for c, l in zip(favorites, lists) if l is None]
-    videos = [v for l in lists if l for v in l]
+
+    # lengths: one Videos-page lookup per channel that has a video we haven't measured yet
+    now = time.time()
+    unknown = lambda v: v["id"] not in _durations and now - _dur_tried.get(v["id"], 0) > _DUR_RETRY
+    need = [c["id"] for c, l in zip(favorites, lists) if l and any(unknown(v) for v in l)]
+    if need:
+        gate = asyncio.Semaphore(6)
+
+        async def learn(cid: str):
+            async with gate:
+                await _learn_durations(http, cid)
+        await asyncio.gather(*(learn(cid) for cid in need))
+        for l in lists:
+            for v in l or []:
+                if v["id"] not in _durations:
+                    _dur_tried[v["id"]] = now
+
+    videos = []
+    for l in lists:
+        for v in l or []:
+            if v["id"] in _durations:
+                v["duration"], live = _durations[v["id"]]
+                v["live"] = v.get("live") or live
+                _enrich(v)  # recheck: a known length of 60s or less means it's a Short
+            videos.append(v)
+    videos = no_shorts(videos)
     videos.sort(key=lambda v: v.get("ts") or 0, reverse=True)
     for v in videos:  # refresh "x hours ago" text from the real timestamp
         if v.get("ts"):
