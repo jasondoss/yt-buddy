@@ -114,6 +114,23 @@
   .upd-list { margin: 8px 0 0; padding-left: 18px; font-size: 13px; } .upd-list li { margin: 3px 0; }
   .upd-log { white-space: pre-wrap; font-size: 12px; background: #111114; padding: 8px; border-radius: 8px; max-height: 240px; overflow: auto; }
   .small { font-size: 13px; } .muted { color: var(--dim); } .neg { color: #ff8080; }
+  /* swipe animation (phone) */
+  @keyframes inL { from { transform: translateX(40px); opacity: .3; } to { transform: none; opacity: 1; } }
+  @keyframes inR { from { transform: translateX(-40px); opacity: .3; } to { transform: none; opacity: 1; } }
+  .in-l { animation: inL .18s ease-out; } .in-r { animation: inR .18s ease-out; }
+  .side-tabs { display: none; }
+  /* desktop: Search | Playing | Subs side by side */
+  body.wide main { max-width: 1680px; height: 100vh; display: flex; flex-direction: column; padding-bottom: 16px; }
+  body.wide #pairView { max-width: 520px; margin: 40px auto; width: 100%; }
+  body.wide #remoteView:not(.hidden) { flex: 1; min-height: 0; display: grid; gap: 18px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  body.wide #remoteView > .tabs:not(.side-tabs) { display: none; }
+  body.wide .side-tabs { display: flex; grid-column: 3; grid-row: 1; margin-bottom: 0; }
+  body.wide #tab-search, body.wide #tab-channel, body.wide #tab-settings { grid-column: 1; grid-row: 1 / 3; }
+  body.wide #tab-player { grid-column: 2; grid-row: 1 / 3; }
+  body.wide #tab-subs, body.wide #tab-history { grid-column: 3; grid-row: 2; }
+  body.wide #remoteView > [id^="tab-"] { overflow-y: auto; min-height: 0; padding-right: 4px; scrollbar-width: thin; scrollbar-color: #333 transparent; }
+  body.wide #remoteView > [id^="tab-"] > .card:last-child { margin-bottom: 0; }
   .x { flex: 0 0 auto !important; width: 34px; color: var(--dim); }
 </style>
 </head>
@@ -145,9 +162,13 @@
   <section id="remoteView" class="hidden">
     <div class="tabs">
       <button data-tab="search" class="active">Search</button>
+      <button data-tab="player">Playing</button>
       <button data-tab="subs">Subs</button>
       <button data-tab="history">History</button>
-      <button data-tab="player">Playing</button>
+    </div>
+    <div id="sideTabs" class="tabs side-tabs">
+      <button data-side="subs" class="active">Subs</button>
+      <button data-side="history">History</button>
     </div>
 
     <div id="tab-search">
@@ -365,7 +386,7 @@ function render() {
     }
   }
   $("playIcon").innerHTML = $("miniIcon").innerHTML = S.state === "playing" ? PAUSE : PLAY;
-  const showMini = S.paired && has && tab !== "player";
+  const showMini = S.paired && has && tab !== "player" && !wide.matches;
   $("mini").classList.toggle("hidden", !showMini);
   document.body.classList.toggle("has-mini", showMini);
   if (showMini) {
@@ -436,23 +457,69 @@ $("url").addEventListener("keydown", e => { if (e.key === "Enter") sendVideo(fal
 document.querySelectorAll("[data-key]").forEach(b => b.onclick = () => api("/api/dpad", { key: b.dataset.key }).catch(e => toast(e.message)));
 
 
-// tabs
+// tabs: one at a time on a phone; Search | Playing | Subs/History side by side on a wide screen
 const TABS = ["search", "subs", "history", "player", "channel", "settings"];
-let prevTab = "search";
-function setTab(t) {
-  if (!["channel", "settings"].includes(t) && !["channel", "settings"].includes(tab)) prevTab = t;
-  else if (["channel", "settings"].includes(t) && !["channel", "settings"].includes(tab)) prevTab = tab;
+const SWIPE_ORDER = ["search", "player", "subs", "history"];
+const LEFT = ["search", "channel", "settings"], RIGHT = ["subs", "history"];
+const wide = matchMedia("(min-width: 1100px)");
+let prevTab = "search", leftTab = "search", rightTab = "subs";
+const isOverlay = t => t === "channel" || t === "settings";
+
+function applyLayout(anim) {
+  document.body.classList.toggle("wide", wide.matches);
+  TABS.forEach(x => {
+    const show = wide.matches ? (x === "player" || x === leftTab || x === rightTab) : x === tab;
+    $("tab-" + x).classList.toggle("hidden", !show);
+  });
+  document.querySelectorAll("[data-tab]").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
+  document.querySelectorAll("[data-side]").forEach(b => b.classList.toggle("active", b.dataset.side === rightTab));
+  if (anim && !wide.matches) {
+    const el = $("tab-" + tab);
+    el.classList.remove("in-l", "in-r"); void el.offsetWidth; el.classList.add(anim);
+  }
+  render();
+}
+function setTab(t, anim) {
+  if (isOverlay(t) && !isOverlay(tab)) prevTab = tab;
+  else if (!isOverlay(t)) prevTab = t;
   tab = t;
-  document.querySelectorAll("[data-tab]").forEach(b => b.classList.toggle("active", b.dataset.tab === t));
-  TABS.forEach(x => $("tab-" + x).classList.toggle("hidden", x !== t));
+  if (LEFT.includes(t)) leftTab = t;
+  if (RIGHT.includes(t)) rightTab = t;
   if (t === "subs") { loadFavs(); loadFeed(); }
   if (t === "history") loadHist();
   if (t === "settings") drawUpd();
-  window.scrollTo(0, 0);
-  render();
+  if (wide.matches) $("tab-" + t).scrollTop = 0; else window.scrollTo(0, 0);
+  applyLayout(anim);
 }
+/** Back out of a channel page or Settings. */
+function goBack() { setTab(wide.matches ? "search" : (isOverlay(prevTab) ? "search" : prevTab), "in-r"); }
 document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => setTab(b.dataset.tab));
+document.querySelectorAll("[data-side]").forEach(b => b.onclick = () => setTab(b.dataset.side));
 $("miniThumb").onclick = $("miniText").onclick = () => setTab("player");
+wide.addEventListener("change", () => {
+  if (wide.matches) { if (rightTab === "subs") { loadFavs(); loadFeed(); } else loadHist(); }
+  else if (!TABS.includes(tab)) tab = "search";
+  applyLayout();
+});
+
+// swipe left/right between tabs on a phone
+(() => {
+  let x0 = null, y0 = 0, t0 = 0;
+  const ignore = el => el.closest('input[type=range], .bar, .favs, .chips, select, input[type=text], .dpad, .upd-log');
+  document.addEventListener("touchstart", e => {
+    if (wide.matches || e.touches.length !== 1 || ignore(e.target) || $("remoteView").classList.contains("hidden")) { x0 = null; return; }
+    x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; t0 = Date.now();
+  }, { passive: true });
+  document.addEventListener("touchend", e => {
+    if (x0 === null) return;
+    const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
+    x0 = null;
+    if (Math.abs(dx) < 60 || Math.abs(dx) < 1.6 * Math.abs(dy) || Date.now() - t0 > 700) return;
+    if (isOverlay(tab)) { if (dx > 0) goBack(); return; }  // swipe right = back
+    const i = SWIPE_ORDER.indexOf(tab), j = i + (dx < 0 ? 1 : -1);
+    if (i >= 0 && j >= 0 && j < SWIPE_ORDER.length) setTab(SWIPE_ORDER[j], dx < 0 ? "in-l" : "in-r");
+  }, { passive: true });
+})();
 
 // search
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -639,7 +706,7 @@ function drawStar() {
   $("chStar").classList.toggle("on", on); $("chStar").textContent = on ? "★ Saved" : "☆ Save";
 }
 $("chStar").onclick = async () => { await toggleFav(chData.id, chData.name, chData.avatar); drawStar(); };
-$("chBack").onclick = () => setTab(prevTab);
+$("chBack").onclick = goBack;
 async function playList(vids, playFirst) {
   if (!vids.length) return;
   try {
@@ -735,11 +802,15 @@ function watchUpd(fromHash) {
     if (!u.pending && !["checking", "updating"].includes(st.state) && !(fromHash && down)) { clearInterval(updPoll); updPoll = null; drawUpd(); }
   }, 2500);
 }
-$("gear").onclick = () => tab === "settings" ? setTab(prevTab) : setTab("settings");
-$("setBack").onclick = () => setTab(prevTab);
+$("gear").onclick = () => tab === "settings" || (wide.matches && leftTab === "settings") ? goBack() : setTab("settings");
+$("setBack").onclick = goBack;
 $("updPill").onclick = () => setTab("settings");
 loadUpd();
 setInterval(loadUpd, 30 * 60e3);
+
+// first layout: columns on a wide screen, and load the Subs column there
+applyLayout();
+if (wide.matches) loadFeed();
 
 // footer
 $("reconnectBtn").onclick = async () => { await api("/api/reconnect", {}); toast("Reconnecting…"); };
