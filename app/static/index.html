@@ -97,7 +97,6 @@
   .mini .prog { position: absolute; left: 0; top: -1px; height: 2px; background: var(--accent); }
   body.has-mini main { padding-bottom: 96px; }
   .ch-link { cursor: pointer; } .ch-link:hover, .ch-link:active { color: var(--text); text-decoration: underline; }
-  .dur.short { background: #6b3fd4; }
   .sec-h { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
   .sec-h h2 { margin: 0; }
   .sec-h button { padding: 6px 10px; font-size: 13px; color: var(--dim); }
@@ -222,7 +221,6 @@
       <div class="card">
         <div class="sec-h"><h2>Latest uploads</h2>
           <span style="display:flex;gap:8px;align-items:center">
-            <label class="toggle"><input id="hideShorts" type="checkbox"> Hide Shorts</label>
             <button id="feedRefresh">↻</button>
           </span>
         </div>
@@ -564,8 +562,7 @@ drawChips();
 
 function resultHTML(r, opts = {}) {
   const meta = opts.meta ?? [r.views, r.published].filter(Boolean).join(" · ");
-  const badge = r.live ? '<span class="dur live">LIVE</span>' : r.short ? '<span class="dur short">SHORT</span>'
-    : r.duration ? `<span class="dur">${esc(r.duration)}</span>` : "";
+  const badge = r.live ? '<span class="dur live">LIVE</span>' : r.duration ? `<span class="dur">${esc(r.duration)}</span>` : "";
   const ch = r.channel || "";
   const chHTML = r.channel_id && !opts.noChannelLink
     ? `<span class="ch-link" data-cid="${esc(r.channel_id)}" data-cname="${esc(ch)}">${esc(ch)}</span>` : esc(ch);
@@ -678,8 +675,7 @@ async function toggleFav(id, name, avatar) {
 let feedCache = null;
 function drawFeed() {
   if (!feedCache) return;
-  const hide = $("hideShorts").checked;
-  const vids = feedCache.videos.filter(v => !(hide && v.short));
+  const vids = feedCache.videos;
   $("feed").innerHTML = vids.map(v => resultHTML(v)).join("");
   let msg = "";
   if (!favs.length) msg = "Save some channels and their newest videos land here.";
@@ -694,8 +690,6 @@ async function loadFeed(force = false) {
   catch (e) { $("feedStatus").textContent = e.message; }
 }
 $("feedRefresh").onclick = () => loadFeed(true);
-try { $("hideShorts").checked = localStorage.getItem("ytr-hideShorts") === "1"; } catch {}
-$("hideShorts").onchange = () => { try { localStorage.setItem("ytr-hideShorts", $("hideShorts").checked ? "1" : "0"); } catch {} drawFeed(); };
 
 $("addChBtn").onclick = () => { $("addChForm").classList.toggle("hidden"); $("addChIn").focus(); };
 $("addChForm").addEventListener("submit", async ev => {

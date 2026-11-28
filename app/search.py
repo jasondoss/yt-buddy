@@ -116,7 +116,14 @@ def _enrich(r: dict) -> dict:
     r["age_s"] = 0 if r.get("live") else age_seconds(r.get("published"))
     r["views_n"] = view_count(r.get("views"))
     r["dur_s"] = duration_seconds(r.get("duration"))
+    r["short"] = bool(r.get("short")) or "#shorts" in (r.get("title") or "").lower() or (
+        not r.get("live") and r["dur_s"] is not None and r["dur_s"] <= 60)
     return r
+
+
+def no_shorts(videos: list[dict]) -> list[dict]:
+    """YT Buddy never shows Shorts."""
+    return [v for v in videos if not v.get("short")]
 
 
 def _text(node: Any) -> Optional[str]:
@@ -160,6 +167,9 @@ def _parse(data: dict) -> tuple[list[dict], Optional[str]]:
             for ov in _walk(vr.get("thumbnailOverlays", []), "thumbnailOverlayTimeStatusRenderer"):
                 duration = _text(ov.get("text"))
                 break
+        nav = vr.get("navigationEndpoint") or {}
+        url = ((nav.get("commandMetadata") or {}).get("webCommandMetadata") or {}).get("url") or ""
+        short = "/shorts/" in url or "reelWatchEndpoint" in nav
         if duration and not any(ch.isdigit() for ch in duration):
             duration = None  # "LIVE", "SHORTS", "UPCOMING" etc.
         results.append({
@@ -171,6 +181,7 @@ def _parse(data: dict) -> tuple[list[dict], Optional[str]]:
             "views": _text(vr.get("shortViewCountText")) or _text(vr.get("viewCountText")),
             "published": _text(vr.get("publishedTimeText")),
             "live": "LIVE" in badges.upper(),
+            "short": short,
             "thumb": f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
         })
     token = None
@@ -211,7 +222,7 @@ def _ytdlp_search(query: str, n: int = 24) -> list[dict]:
             dur = f"{d // 3600}:{d % 3600 // 60:02d}:{d % 60:02d}" if d >= 3600 else f"{d // 60}:{d % 60:02d}"
         views = e.get("view_count")
         out.append({
-            "id": vid, "channel_id": e.get("channel_id"),
+            "id": vid, "channel_id": e.get("channel_id"), "short": "/shorts/" in (e.get("url") or ""),
             "title": e.get("title") or vid, "channel": e.get("channel") or e.get("uploader"),
             "duration": dur, "views": f"{views:,} views" if views else None, "published": None,
             "live": e.get("live_status") == "is_live",
@@ -236,6 +247,6 @@ async def search(http: aiohttp.ClientSession, query: str, token: Optional[str] =
         if not isinstance(e, LookupError):
             log.warning("Innertube search failed (%s); trying yt-dlp", e)
         results, nxt, source = await asyncio.to_thread(_ytdlp_search, query), None, "yt-dlp"
-    results = [_enrich(r) for r in results]
+    results = no_shorts([_enrich(r) for r in results])
     raw = len(results)
     return {"results": apply_filters(results, time, length), "next": nxt, "source": source, "raw": raw}

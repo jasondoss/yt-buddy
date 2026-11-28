@@ -14,7 +14,7 @@ from typing import Any, Optional
 
 import aiohttp
 
-from .search import CLIENT_VERSION, _enrich, _parse, _text, _walk
+from .search import CLIENT_VERSION, _enrich, _parse, _text, _walk, no_shorts
 
 log = logging.getLogger("ytbuddy.channels")
 
@@ -77,7 +77,7 @@ async def _rss(http: aiohttp.ClientSession, cid: str, use_cache: bool = True) ->
             "live": False, "short": "/shorts/" in link, "ts": ts,
             "thumb": f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
         }))
-    data = {"id": cid, "name": name, "avatar": None, "videos": videos, "source": "rss"}
+    data = {"id": cid, "name": name, "avatar": None, "videos": no_shorts(videos), "source": "rss"}
     _rss_cache[cid] = (time.time(), data)
     return data
 
@@ -95,9 +95,8 @@ async def _browse(http: aiohttp.ClientSession, cid: str) -> dict:
     for v in videos:
         v["channel"] = v.get("channel") or name
         v["channel_id"] = cid
-        v["short"] = False
         _enrich(v)
-    return {"id": cid, "name": name or cid, "avatar": avatar, "videos": videos, "source": "innertube"}
+    return {"id": cid, "name": name or cid, "avatar": avatar, "videos": no_shorts(videos), "source": "innertube"}
 
 
 # ---------- yt-dlp (last resort) ----------
@@ -117,11 +116,12 @@ def _ytdlp_channel(cid: str, n: int) -> dict:
             "channel": info.get("channel") or info.get("uploader"),
             "duration": (f"{d // 3600}:{d % 3600 // 60:02d}:{d % 60:02d}" if d and d >= 3600
                          else f"{d // 60}:{d % 60:02d}" if d else None),
-            "views": _short_views(e.get("view_count")), "published": None, "live": False, "short": False,
+            "views": _short_views(e.get("view_count")), "published": None, "live": False,
+            "short": "/shorts/" in (e.get("url") or ""),
             "thumb": f"https://i.ytimg.com/vi/{e['id']}/mqdefault.jpg",
         }))
     return {"id": cid, "name": info.get("channel") or info.get("uploader") or cid,
-            "avatar": None, "videos": videos, "source": "yt-dlp"}
+            "avatar": None, "videos": no_shorts(videos), "source": "yt-dlp"}
 
 
 async def get_channel(http: aiohttp.ClientSession, cid: str, limit: int = 15) -> dict:
