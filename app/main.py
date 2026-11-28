@@ -89,6 +89,12 @@ async def index():
     return FileResponse(STATIC / "index.html")
 
 
+@app.get("/favicon.ico", include_in_schema=False)
+async def favicon():
+    # browsers ask for this before reading the page; the SVG works in all current ones
+    return FileResponse(STATIC / "icons" / "favicon.svg", media_type="image/svg+xml")
+
+
 @app.get("/api/status")
 async def status():
     st = dict(mgr.status)

@@ -1,0 +1,14 @@
+{
+  "name": "YT Buddy",
+  "short_name": "YT Buddy",
+  "description": "A nicer remote for the YouTube TV tab",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f0f10",
+  "theme_color": "#0f0f10",
+  "icons": [
+    { "src": "/static/icons/app-180.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "/static/icons/app-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/static/icons/favicon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

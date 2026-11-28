@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0f0f10">
 <title>YT Buddy</title>
+<link id="favicon" rel="icon" type="image/svg+xml" href="/static/icons/favicon.svg">
+<link rel="apple-touch-icon" href="/static/icons/app-180.png">
+<link rel="manifest" href="/static/manifest.json">
 <style>
   :root {
     --bg: #0f0f10; --card: #1a1a1d; --line: #2a2a2f; --text: #ececf1; --dim: #9a9aa5;
@@ -619,6 +622,7 @@ function render() {
     }
   }
   drawUpNext();
+  syncIcon();
   $("playIcon").innerHTML = $("miniIcon").innerHTML = S.state === "playing" ? PAUSE : PLAY;
   const showMini = S.paired && has && tab !== "player" && !wide.matches;
   $("mini").classList.toggle("hidden", !showMini);
@@ -1441,6 +1445,29 @@ function poopParade() {
   setTimeout(() => layer.remove(), 6500);
 }
 
+// ---------- tab icon: blue outlined ▶ / ⏸ that follows the TV, and a quick 🤮 / 💩 when you dislike ----------
+var ICON_FRAME = '<rect x="2.6" y="6.6" width="26.8" height="18.8" rx="6" fill="none" stroke="#3d8bff" stroke-width="3.2"/>';
+var ICONS = {
+  play: ICON_FRAME + '<path d="M12.6 11.2v9.6l8.4-4.8z" fill="#3d8bff" stroke="#3d8bff" stroke-width="2" stroke-linejoin="round"/>',
+  pause: ICON_FRAME + '<rect x="11.4" y="11" width="3.4" height="10" rx="1" fill="#3d8bff"/><rect x="17.2" y="11" width="3.4" height="10" rx="1" fill="#3d8bff"/>',
+};
+var emojiIcon = e => `<text x="16" y="27" font-size="27" text-anchor="middle">${e}</text>`;
+var iconNow = "", iconFlashUntil = 0;
+function setIcon(inner) {
+  if (inner === iconNow) return;
+  iconNow = inner;
+  $("favicon").href = "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">${inner}</svg>`);
+}
+function syncIcon() {
+  if (Date.now() < iconFlashUntil) return;
+  setIcon(S?.connected && S.state === "paused" ? ICONS.pause : ICONS.play);
+}
+function flashIcon(emoji, ms = 3000) {
+  iconFlashUntil = Date.now() + ms;
+  setIcon(emojiIcon(emoji));
+  setTimeout(syncIcon, ms + 50);
+}
+
 /** One more tap on a video: nothing → 🤮 → 💩 → clean. */
 const nextHurl = id => ((hurled.get(id) || 0) + 1) % 3;
 async function setHurl(id, lvl) {
@@ -1454,6 +1481,7 @@ async function setHurl(id, lvl) {
     document.querySelectorAll(`.res[data-id="${CSS.escape(id)}"] .th`).forEach(el => syncPuke(el, id, lvl, true));
     if (cur) syncPuke($("thumb"), id, lvl, true);
     if (lvl === 2) setTimeout(poopParade, 700);  // after the plop lands
+    if (lvl) flashIcon(lvl === 2 ? "💩" : "🤮");
     const pick = a => a[Math.floor(Math.random() * a.length)];
     toast(lvl === 1 ? pick(PUKE_LINES) + (hurled.size > 1 ? `  (#${hurled.size})` : "") : lvl === 2 ? pick(POOP_LINES) : "🧽 All clean.");
     render();
