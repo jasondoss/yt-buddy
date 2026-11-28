@@ -220,6 +220,19 @@
     60% { transform: translateX(-3px); } 80% { transform: translateX(2px); } }
   .puke.wipe { animation: wipe .7s ease-in both; }
   @keyframes wipe { to { clip-path: inset(0 0 0 100%); opacity: .2; } }
+  /* Hall of Shame */
+  .shame-hero { text-align: center; padding: 22px 16px; background: radial-gradient(circle at 50% 0%, #34401a, var(--card) 70%); }
+  .shame-num { font-size: 54px; font-weight: 800; line-height: 1; color: #c7cf3f; text-shadow: 0 3px 0 #5d6b14; }
+  .shame-num::after { content: " 🤮"; font-size: 40px; }
+  .shame-sub { color: var(--dim); margin-top: 6px; font-size: 14px; }
+  .rank { display: flex; align-items: center; gap: 10px; padding: 7px 0; font-size: 14px; }
+  .rank .medal { width: 26px; text-align: center; font-size: 18px; flex: 0 0 auto; }
+  .rank .nm { flex: 0 0 38%; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rank .barw { flex: 1; height: 14px; background: #222227; border-radius: 7px; overflow: hidden; }
+  .rank .barf { height: 100%; border-radius: 7px; background: linear-gradient(90deg, #8fae1c, #c7cf3f); transform-origin: left;
+    animation: grow .7s cubic-bezier(.3,1.3,.5,1) both; animation-delay: var(--d); }
+  @keyframes grow { from { transform: scaleX(0); } }
+  .rank .n { flex: 0 0 auto; width: 28px; text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
   .x { flex: 0 0 auto !important; width: 34px; color: var(--dim); }
 </style>
 </head>
@@ -326,10 +339,29 @@
     </div>
 
     <div id="tab-history" class="hidden">
-      <div class="card">
+      <div class="chips" style="margin:0 0 12px">
+        <button class="chip on" type="button" data-hview="played">Recently played</button>
+        <button class="chip" type="button" data-hview="shame">🤮 Hall of Shame</button>
+      </div>
+      <div id="histPlayed" class="card">
         <div class="sec-h"><h2>Recently played</h2><button id="histClear">Clear all</button></div>
         <div id="hist"></div>
         <div id="histStatus" class="spin hidden"></div>
+      </div>
+      <div id="histShame" class="hidden">
+        <div class="card shame-hero">
+          <div class="shame-num" id="shameNum">0</div>
+          <div class="shame-sub" id="shameSub">videos hurled on</div>
+        </div>
+        <div class="card" id="shameRankCard">
+          <h2>Worst offenders</h2>
+          <div id="shameRank"></div>
+        </div>
+        <div class="card">
+          <h2>The evidence</h2>
+          <div id="shameList"></div>
+          <div id="shameStatus" class="spin hidden"></div>
+        </div>
       </div>
     </div>
 
@@ -1143,6 +1175,35 @@ async function loadHist() {
     $("histStatus").classList.toggle("hidden", h.length > 0);
   } catch (e) { toast(e.message); }
 }
+// ---------- 🤮 Hall of Shame ----------
+let hview = "played";
+document.querySelectorAll("[data-hview]").forEach(b => b.onclick = () => {
+  hview = b.dataset.hview;
+  document.querySelectorAll("[data-hview]").forEach(x => x.classList.toggle("on", x === b));
+  $("histPlayed").classList.toggle("hidden", hview !== "played");
+  $("histShame").classList.toggle("hidden", hview !== "shame");
+  hview === "shame" ? loadShame() : loadHist();
+});
+const SHAME_SUBS = [[0, "videos hurled on. Pure of heart."], [1, "video hurled on. It's a start."], [5, "videos hurled on. Getting comfortable."],
+  [15, "videos hurled on. Seasoned critic."], [40, "videos hurled on. YouTube fears you."], [100, "videos hurled on. Legendary stomach."]];
+async function loadShame() {
+  try {
+    const sh = await api("/api/dislikes/shame");
+    $("shameNum").textContent = sh.total;
+    $("shameSub").textContent = [...SHAME_SUBS].reverse().find(([n]) => sh.total >= n)[1];
+    const top = sh.channels[0]?.count || 1, medals = ["🥇", "🥈", "🥉"];
+    $("shameRankCard").classList.toggle("hidden", !sh.channels.length);
+    $("shameRank").innerHTML = sh.channels.slice(0, 10).map((c, i) => `<div class="rank">
+      <span class="medal">${medals[i] || i + 1}</span>
+      <span class="nm">${c.channel_id ? `<span class="ch-link" data-cid="${esc(c.channel_id)}" data-cname="${esc(c.channel)}">${esc(c.channel)}</span>` : esc(c.channel)}</span>
+      <span class="barw"><span class="barf" style="display:block;width:${(c.count / top * 100).toFixed(0)}%;--d:${(i * .08).toFixed(2)}s"></span></span>
+      <span class="n">${c.count}</span></div>`).join("");
+    $("shameList").innerHTML = sh.videos.map(v => resultHTML(v, { meta: "Hurled " + ago(v.at) })).join("");
+    $("shameStatus").textContent = "Nothing here yet. Find something awful and hit 🤮.";
+    $("shameStatus").classList.toggle("hidden", sh.total > 0);
+  } catch (e) { toast(e.message); }
+}
+
 async function removeHist(at) { await api(`/api/history/${at}`, null, "DELETE"); loadHist(); }
 $("histClear").onclick = async () => { if (confirm("Clear all play history?")) { await api("/api/history", null, "DELETE"); loadHist(); } };
 loadFavs();
@@ -1260,7 +1321,11 @@ const PUKE_LINES = ["Bleh. 🤮", "Hurled. Feel better?", "Disgusting. Noted.", 
   "That one's going in the bin.", "Somebody get a mop.", "Ugh. Rinse and repeat.", "Your stomach has spoken."];
 async function setHurl(id, on) {
   try {
-    hurled = new Set(await api(`/api/dislikes/${encodeURIComponent(id)}`, null, on ? "POST" : "DELETE"));
+    const v = vidInfo[id] || {}, cur = S?.video_id === id;
+    hurled = new Set(await api(`/api/dislikes/${encodeURIComponent(id)}`, on ? {
+      title: v.title || (cur ? S.title : null), channel: v.channel || (cur ? S.author : null),
+      channel_id: v.channel_id || (cur ? S.channel_id : null) } : null, on ? "POST" : "DELETE"));
+    if (!on && hview === "shame" && !$("histShame").classList.contains("hidden")) loadShame();
     document.querySelectorAll(`.res[data-id="${CSS.escape(id)}"] .th`).forEach(el => syncPuke(el, id, on, on));
     if (S?.video_id === id) syncPuke($("thumb"), id, on, on);
     toast(on ? PUKE_LINES[Math.floor(Math.random() * PUKE_LINES.length)] + (hurled.size > 1 ? `  (#${hurled.size})` : "") : "🧽 All clean.");

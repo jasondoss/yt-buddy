@@ -310,10 +310,28 @@ async def dislikes():
     return list(mgr.dislikes.data)
 
 
+class DislikeBody(BaseModel):
+    title: Optional[str] = None
+    channel: Optional[str] = None
+    channel_id: Optional[str] = None
+
+
 @app.post("/api/dislikes/{vid}")
-async def dislike(vid: str):
-    mgr.dislikes.add(parse_video_id(vid))
+async def dislike(vid: str, b: Optional[DislikeBody] = None):
+    vid = parse_video_id(vid)
+    m, b = mgr.meta.get(vid, {}), b or DislikeBody()
+    mgr.dislikes.add(vid, title=b.title or m.get("title"), channel=b.channel or m.get("author"),
+                     channel_id=b.channel_id or m.get("channel_id"))
     return list(mgr.dislikes.data)
+
+
+@app.get("/api/dislikes/shame")
+async def hall_of_shame():
+    """Every video you've hurled on, and which channels earned the most."""
+    for vid in mgr.dislikes.data:  # fill in anything learned since
+        m = mgr.meta.get(vid, {})
+        mgr.dislikes.fill(vid, title=m.get("title"), channel=m.get("author"), channel_id=m.get("channel_id"))
+    return mgr.dislikes.shame()
 
 
 @app.delete("/api/dislikes/{vid}")

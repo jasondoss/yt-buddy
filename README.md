@@ -56,7 +56,7 @@ it was on.
 |---|---|
 | `/opt/yt-buddy-src` | this repo (git checkout the app runs from) |
 | `/opt/yt-buddy/venv` | Python packages |
-| `/opt/yt-buddy/data` | pairing, saved channels, groups, history, later, dislikes (`auth.json`, `favorites.json`, `groups.json`, `history.json`, `later.json`, `dislikes.json`) |
+| `/opt/yt-buddy/data` | pairing, saved channels, groups, history, later, dislikes (`auth.json`, `favorites.json`, `groups.json`, `history.json`, `later.json`, `dislikes.json`, `dislikes_info.json`) |
 | `/opt/yt-buddy/env` | your settings: `YTBUDDY_PORT`, `YTBUDDY_NAME` (what the TV shows). Updates never overwrite it |
 | `/opt/yt-buddy/update` | updater request/status files |
 
@@ -97,6 +97,7 @@ After editing `env`: `systemctl restart yt-buddy`. Logs: `journalctl -u yt-buddy
 | DELETE | /api/later/{id} | – |
 | POST | /api/later/clear-watched | – |
 | GET | /api/dislikes | – |
+| GET | /api/dislikes/shame | – (🤮 Hall of Shame: total, worst channels, every video) |
 | POST / DELETE | /api/dislikes/{id} | – 🤮 |
 | GET / DELETE | /api/history | – |
 | DELETE | /api/history/{played_at} | – |
