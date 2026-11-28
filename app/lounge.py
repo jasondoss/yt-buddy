@@ -10,6 +10,8 @@ from typing import Any, Optional
 
 import aiohttp
 from pyytlounge import (
+    AutoplayModeChangedEvent,
+    AutoplayUpNextEvent,
     EventListener,
     NowPlayingEvent,
     PlaybackStateEvent,
@@ -59,12 +61,24 @@ class _Listener(EventListener):
             upd["current_time"] = e.current_time
         if e.duration is not None:
             upd["duration"] = e.duration
+        if e.video_id and e.video_id in self.mgr.status["queue"]:
+            q = self.mgr.status["queue"]
+            self.mgr.status["queue"] = q[q.index(e.video_id) + 1:]
         if e.video_id != self.mgr.status.get("video_id"):
             upd["video_id"] = e.video_id
             upd["title"] = upd["author"] = upd["channel_id"] = None
             if e.video_id:
                 asyncio.create_task(self.mgr._on_new_video(e.video_id))
         self.mgr._set(**upd)
+
+    async def autoplay_changed(self, e: AutoplayModeChangedEvent) -> None:
+        self.mgr._set(autoplay=e.enabled if e.supported else None)
+
+    async def autoplay_up_next_changed(self, e: AutoplayUpNextEvent) -> None:
+        vid = e.video_id or None
+        self.mgr._set(up_next=vid)
+        if vid:
+            asyncio.create_task(self.mgr._lookup_meta(vid))
 
     async def volume_changed(self, e: VolumeChangedEvent) -> None:
         self.mgr._set(volume=e.volume, muted=e.muted)
@@ -91,6 +105,7 @@ class LoungeManager:
             "video_id": None, "title": None, "author": None, "channel_id": None,
             "state": "stopped", "current_time": 0.0, "duration": 0.0,
             "volume": None, "muted": False, "updated_at": time.time(),
+            "autoplay": None, "up_next": None, "queue": [],
         }
 
     def _set(self, **kw: Any) -> None:
@@ -228,11 +243,45 @@ class LoungeManager:
         self._set(volume=level)
 
     async def play_video(self, video_id: str) -> None:
-        await self._require().play_video(video_id)
+        """Play now, starting a fresh queue (so old queued videos don't come back afterwards)."""
+        api = self._require()
+        try:
+            # a new one-video playlist replaces whatever list the TV had
+            await api._command("setPlaylist", {"videoId": video_id, "videoIds": video_id,
+                                               "currentIndex": 0, "currentTime": 0, "listId": ""})
+        except Exception:
+            log.warning("Fresh-playlist play failed; falling back to plain play", exc_info=True)
+            await api.play_video(video_id)
+        self._set(queue=[])
 
     async def queue_video(self, video_id: str) -> None:
         # addVideo appends to the screen's queue (same as "Add to queue" on the phone)
         await self._require()._command("addVideo", {"videoId": video_id})
+        self._set(queue=self.status["queue"] + [video_id])
+        asyncio.create_task(self._lookup_meta(video_id))
+
+    async def clear_queue(self) -> None:
+        """Empty the TV's queue but keep the current video playing."""
+        api = self._require()
+        vid, t = self.status.get("video_id"), self.status.get("current_time") or 0
+        playing = self.status.get("state") == "playing"
+        if self.status.get("state") == "playing":
+            t += time.time() - self.status.get("updated_at", time.time())
+        await api._command("clearPlaylist")
+        self._set(queue=[])
+        await asyncio.sleep(1.5)
+        # some TVs stop the current video along with the queue: put it back where it was
+        if vid and (self.status.get("video_id") != vid or self.status.get("state") in ("stopped", "ended")):
+            await self.play_video(vid)
+            await asyncio.sleep(1.5)
+            if t > 5:
+                await api.seek_to(t)
+            if not playing:
+                await api.pause()
+
+    async def set_autoplay(self, on: bool) -> None:
+        await self._require().set_auto_play_mode(on)
+        self._set(autoplay=on)
 
     async def dpad(self, key: str) -> None:
         await self._require().send_dpad_command(DpadCommand(key.upper()))
@@ -243,7 +292,11 @@ class LoungeManager:
         m = self.meta.setdefault(vid, {})
         m.update({k: v for k, v in info.items() if v})
 
-    async def _on_new_video(self, vid: str) -> None:
+    def titles(self, ids: list[str]) -> list[dict]:
+        return [{"id": i, "title": self.meta.get(i, {}).get("title"), "author": self.meta.get(i, {}).get("author")}
+                for i in ids]
+
+    async def _lookup_meta(self, vid: str) -> dict:
         m = self.meta.setdefault(vid, {})
         if not m.get("title") or not m.get("author_url") and not m.get("channel_id"):
             try:
@@ -256,6 +309,10 @@ class LoungeManager:
                         m["author_url"] = d.get("author_url")
             except Exception:
                 log.debug("oEmbed lookup failed for %s", vid)
+        return m
+
+    async def _on_new_video(self, vid: str) -> None:
+        m = await self._lookup_meta(vid)
         if self.status.get("video_id") == vid:
             self._set(title=m.get("title"), author=m.get("author"), channel_id=m.get("channel_id"))
         self.history.add(vid, m.get("title"), m.get("author"), m.get("channel_id"))

@@ -60,7 +60,7 @@ async def run(coro):
         raise
     except Exception as e:
         raise HTTPException(502, f"TV didn't accept that: {e}")
-    return mgr.status
+    return await status()
 
 
 class PairBody(BaseModel):
@@ -87,7 +87,10 @@ async def index():
 
 @app.get("/api/status")
 async def status():
-    return mgr.status
+    st = dict(mgr.status)
+    st["queue"] = mgr.titles(mgr.status["queue"])
+    st["up_next"] = mgr.titles([mgr.status["up_next"]])[0] if mgr.status.get("up_next") else None
+    return st
 
 
 @app.post("/api/pair")
@@ -220,6 +223,20 @@ async def clear_history():
 async def remove_history(played_at: float):
     mgr.history.remove(played_at)
     return mgr.history.data
+
+
+@app.post("/api/queue/clear")
+async def clear_queue():
+    return await run(mgr.clear_queue())
+
+
+class AutoplayBody(BaseModel):
+    on: bool
+
+
+@app.post("/api/autoplay")
+async def autoplay(b: AutoplayBody):
+    return await run(mgr.set_autoplay(b.on))
 
 
 @app.post("/api/dpad")

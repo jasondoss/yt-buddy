@@ -136,6 +136,10 @@
   body.wide #tab-subs, body.wide #tab-history { grid-column: 3; grid-row: 2; }
   body.wide #remoteView > [id^="tab-"] { overflow-y: auto; min-height: 0; padding-right: 4px; scrollbar-width: thin; scrollbar-color: #333 transparent; }
   body.wide #remoteView > [id^="tab-"] > .card:last-child { margin-bottom: 0; }
+  .qrow { display: flex; gap: 10px; align-items: center; padding: 6px 0; font-size: 13px; }
+  .qrow .qt { flex: 0 0 72px; aspect-ratio: 16/9; border-radius: 6px; background: #111 center/cover; }
+  .qrow .qn { color: var(--dim); width: 16px; text-align: right; flex: 0 0 auto; font-variant-numeric: tabular-nums; }
+  .qrow .qx { flex: 1; min-width: 0; } .qrow .qx div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .x { flex: 0 0 auto !important; width: 34px; color: var(--dim); }
 </style>
 </head>
@@ -281,6 +285,16 @@
       </div>
     </div>
 
+    <div class="card" id="upCard">
+      <div class="sec-h"><h2>Up next</h2>
+        <span style="display:flex;gap:8px;align-items:center">
+          <label id="autoWrap" class="toggle hidden"><input id="autoTgl" type="checkbox"> Autoplay</label>
+          <button id="clearQ">Clear queue</button>
+        </span>
+      </div>
+      <div id="upList"></div>
+    </div>
+
     <div class="card">
       <h2>Play a video</h2>
       <input id="url" type="text" placeholder="Paste a YouTube link or video ID" autocomplete="off">
@@ -390,6 +404,7 @@ function render() {
       $("tCur").textContent = fmt(t); $("tDur").textContent = fmt(d);
     }
   }
+  drawUpNext();
   $("playIcon").innerHTML = $("miniIcon").innerHTML = S.state === "playing" ? PAUSE : PLAY;
   const showMini = S.paired && has && tab !== "player" && !wide.matches;
   $("mini").classList.toggle("hidden", !showMini);
@@ -733,6 +748,36 @@ $("chQueueAll").onclick = () => playList(chData?.videos || [], false);
 
 $("npChannel").onclick = () => openChannel(S.channel_id, S.author);
 $("npStar").onclick = () => toggleFav(S.channel_id, S.author, null);
+
+// ---------- up next / queue ----------
+let upKey = "";
+function qRow(v, label) {
+  return `<div class="qrow"><span class="qn">${label}</span><div class="qt" style="background-image:url(https://i.ytimg.com/vi/${esc(v.id)}/mqdefault.jpg)"></div>
+    <div class="qx"><div>${esc(v.title || v.id)}</div>${v.author ? `<div class="muted">${esc(v.author)}</div>` : ""}</div></div>`;
+}
+function drawUpNext() {
+  if (!S) return;
+  const q = S.queue || [], nxt = S.up_next;
+  $("autoWrap").classList.toggle("hidden", S.autoplay == null);
+  if (document.activeElement !== $("autoTgl")) $("autoTgl").checked = !!S.autoplay;
+  const key = JSON.stringify([q, nxt, S.autoplay]);
+  if (key === upKey) return;
+  upKey = key;
+  let html = q.map((v, i) => qRow(v, i + 1)).join("");
+  if (!q.length) html = `<div class="small muted">Nothing queued from here.${S.autoplay ? "" : " Use Queue on any video to line it up."}</div>`;
+  if (nxt && S.autoplay && !q.some(v => v.id === nxt.id)) html += `<div class="small muted" style="margin-top:8px">Autoplay suggestion:</div>` + qRow(nxt, "↻");
+  $("upList").innerHTML = html;
+}
+$("clearQ").onclick = async () => {
+  $("clearQ").disabled = true;
+  try { S = await api("/api/queue/clear", {}); upKey = ""; render(); toast("Queue cleared"); }
+  catch (e) { toast(e.message); }
+  finally { $("clearQ").disabled = false; }
+};
+$("autoTgl").onchange = async () => {
+  try { S = await api("/api/autoplay", { on: $("autoTgl").checked }); render(); toast(`Autoplay ${$("autoTgl").checked ? "on" : "off"}`); }
+  catch (e) { toast(e.message); }
+};
 
 // ---------- history ----------
 function ago(ts) {
