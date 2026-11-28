@@ -91,6 +91,7 @@ class LoungeManager:
     def __init__(self) -> None:
         self.api: Optional[YtLoungeApi] = None
         self._task: Optional[asyncio.Task] = None
+        self._qlock = asyncio.Lock()
         self.meta: dict[str, dict] = {}  # video id -> {title, author, channel_id, author_url}
         self.favorites = Favorites(DATA_DIR)
         self.history = History(DATA_DIR)
@@ -262,6 +263,25 @@ class LoungeManager:
 
     async def clear_queue(self) -> None:
         """Empty the TV's queue but keep the current video playing."""
+        async with self._qlock:
+            await self._clear_keep_current()
+
+    async def set_queue(self, ids: list[str]) -> None:
+        """Reorder / trim what YT Buddy queued. The Lounge API has no "move", so: clear, then re-add in order."""
+        from collections import Counter
+        current = self.status["queue"]
+        if Counter(ids) - Counter(current):
+            raise ValueError("The queue changed in the meantime; try again")
+        if ids == current:
+            return
+        async with self._qlock:
+            api = self._require()
+            await self._clear_keep_current()
+            for vid in ids:
+                await api._command("addVideo", {"videoId": vid})
+            self._set(queue=list(ids))
+
+    async def _clear_keep_current(self) -> None:
         api = self._require()
         vid, t = self.status.get("video_id"), self.status.get("current_time") or 0
         playing = self.status.get("state") == "playing"

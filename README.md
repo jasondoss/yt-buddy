@@ -73,6 +73,9 @@ After editing `env`: `systemctl restart yt-buddy`. Logs: `journalctl -u yt-buddy
 | POST | /api/seek | `{"seconds": 90}` |
 | POST | /api/volume | `{"volume": 40}` |
 | POST | /api/video | `{"url": "<link or id>", "queue": false}` |
+| POST | /api/queue/set | `{"ids": ["…", "…"]}` (new order; leave ids out to remove them) |
+| POST | /api/queue/clear | – |
+| POST | /api/autoplay | `{"on": false}` |
 | POST | /api/dpad | `{"key": "UP\|DOWN\|LEFT\|RIGHT\|ENTER\|BACK"}` |
 | GET | /api/search?q=…&time=hour\|day\|2days\|week\|month&sort=newest\|views&length=short\|medium\|long&next=<token> | – |
 | GET | /api/channel/{UC…id} | – (latest ~15 videos) |

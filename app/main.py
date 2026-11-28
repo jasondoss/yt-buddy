@@ -283,6 +283,16 @@ async def remove_history(played_at: float):
     return mgr.history.data
 
 
+class QueueBody(BaseModel):
+    ids: list[str]
+
+
+@app.post("/api/queue/set")
+async def set_queue(b: QueueBody):
+    """New order for the queue (leave ids out to remove them)."""
+    return await run(mgr.set_queue(b.ids))
+
+
 @app.post("/api/queue/clear")
 async def clear_queue():
     return await run(mgr.clear_queue())

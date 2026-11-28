@@ -139,6 +139,13 @@
   .qrow .qt { flex: 0 0 72px; aspect-ratio: 16/9; border-radius: 6px; background: #111 center/cover; }
   .qrow .qn { color: var(--dim); width: 16px; text-align: right; flex: 0 0 auto; font-variant-numeric: tabular-nums; }
   .qrow .qx { flex: 1; min-width: 0; } .qrow .qx div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .qrow.q { background: var(--card); border-radius: 8px; position: relative; }
+  .qgrip { flex: 0 0 auto; width: 30px; height: 40px; display: grid; place-items: center; color: #6b6b75; font-size: 18px;
+    cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+  .qrow.lifted { z-index: 5; box-shadow: 0 6px 18px rgba(0,0,0,.5); background: #26262c; transition: none; }
+  .qrow.shift { transition: transform .15s ease; }
+  .qdel { flex: 0 0 auto; width: 30px; height: 30px; padding: 0; border-radius: 50%; color: var(--dim); background: none; border: none; font-size: 15px; }
+  #upList.busy .qrow.q { opacity: .6; }
   /* channel groups */
   .grp-h { display: flex; align-items: center; gap: 6px; margin: 12px 0 6px; }
   .grp-h:first-child { margin-top: 2px; }
@@ -552,7 +559,7 @@ wide.addEventListener("change", () => {
 // swipe left/right between tabs on a phone
 (() => {
   let x0 = null, y0 = 0, t0 = 0;
-  const ignore = el => el.closest('input[type=range], .bar, .favs, .chips, select, input[type=text], .dpad, .upd-log');
+  const ignore = el => el.closest('.qgrip, input[type=range], .bar, .favs, .chips, select, input[type=text], .dpad, .upd-log');
   document.addEventListener("touchstart", e => {
     if (wide.matches || e.touches.length !== 1 || ignore(e.target) || $("remoteView").classList.contains("hidden")) { x0 = null; return; }
     x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; t0 = Date.now();
@@ -922,23 +929,68 @@ $("npStar").onclick = () => toggleFav(S.channel_id, S.author, null);
 
 // ---------- up next / queue ----------
 let upKey = "";
-function qRow(v, label) {
-  return `<div class="qrow"><span class="qn">${label}</span><div class="qt" style="background-image:url(https://i.ytimg.com/vi/${esc(v.id)}/mqdefault.jpg)"></div>
-    <div class="qx"><div>${esc(v.title || v.id)}</div>${v.author ? `<div class="muted">${esc(v.author)}</div>` : ""}</div></div>`;
+function qRow(v, label, i) {
+  const q = i != null;
+  return `<div class="qrow${q ? " q" : ""}"${q ? ` data-qi="${i}"` : ""}>${q ? `<span class="qgrip" title="Drag to reorder">⠿</span>` : `<span class="qn">${label}</span>`}
+    <div class="qt" style="background-image:url(https://i.ytimg.com/vi/${esc(v.id)}/mqdefault.jpg)"></div>
+    <div class="qx"><div>${esc(v.title || v.id)}</div>${v.author ? `<div class="muted">${esc(v.author)}</div>` : ""}</div>
+    ${q ? `<button class="qdel" data-qdel="${i}" title="Remove from queue">✕</button>` : ""}</div>`;
 }
+let qPending = null, qDragging = false;  // optimistic order while the TV rebuilds its queue
 function drawUpNext() {
-  if (!S) return;
-  const q = S.queue || [], nxt = S.up_next;
+  if (!S || qDragging) return;
+  const q = qPending || S.queue || [], nxt = S.up_next;
   $("autoWrap").classList.toggle("hidden", S.autoplay == null);
   if (document.activeElement !== $("autoTgl")) $("autoTgl").checked = !!S.autoplay;
   const key = JSON.stringify([q, nxt, S.autoplay]);
   if (key === upKey) return;
   upKey = key;
-  let html = q.map((v, i) => qRow(v, i + 1)).join("");
+  let html = q.map((v, i) => qRow(v, i + 1, i)).join("");
   if (!q.length) html = `<div class="small muted">Nothing queued from here.${S.autoplay ? "" : " Use Queue on any video to line it up."}</div>`;
   if (nxt && S.autoplay && !q.some(v => v.id === nxt.id)) html += `<div class="small muted" style="margin-top:8px">Autoplay suggestion:</div>` + qRow(nxt, "↻");
   $("upList").innerHTML = html;
 }
+// reorder (drag the ⠿ grip, mouse or finger) and remove (✕)
+async function sendQueue(list) {
+  qPending = list; upKey = ""; $("upList").classList.add("busy"); drawUpNext();
+  try { S = await api("/api/queue/set", { ids: list.map(v => v.id) }); }
+  catch (e) { toast(e.message); }
+  finally { qPending = null; upKey = ""; $("upList").classList.remove("busy"); render(); }
+}
+$("upList").addEventListener("click", ev => {
+  const b = ev.target.closest("[data-qdel]"); if (!b || qPending) return;
+  const q = [...(S.queue || [])]; q.splice(+b.dataset.qdel, 1); sendQueue(q);
+});
+$("upList").addEventListener("pointerdown", ev => {
+  const grip = ev.target.closest(".qgrip"); if (!grip || qPending || !S?.connected) return;
+  ev.preventDefault();
+  const row = grip.closest(".qrow"), rows = [...$("upList").querySelectorAll(".qrow.q")];
+  const from = rows.indexOf(row), h = row.getBoundingClientRect().height + 0, y0 = ev.clientY;
+  const mids = rows.map(r => { const b = r.getBoundingClientRect(); return b.top + b.height / 2; });
+  let to = from;
+  qDragging = true; row.classList.add("lifted"); rows.forEach(r => r !== row && r.classList.add("shift"));
+  grip.setPointerCapture(ev.pointerId);
+  const move = e => {
+    const dy = e.clientY - y0;
+    row.style.transform = `translateY(${dy}px)`;
+    const y = mids[from] + dy;
+    to = mids.filter((m, i) => i !== from && m < y).length;  // slots above the dragged row's center
+    rows.forEach((r, i) => {
+      if (r === row) return;
+      const shift = from < to ? (i > from && i <= to ? -h : 0) : (i >= to && i < from ? h : 0);
+      r.style.transform = shift ? `translateY(${shift}px)` : "";
+    });
+  };
+  const up = () => {
+    grip.removeEventListener("pointermove", move); grip.removeEventListener("pointerup", up); grip.removeEventListener("pointercancel", up);
+    rows.forEach(r => { r.style.transform = ""; r.classList.remove("lifted", "shift"); });
+    qDragging = false;
+    if (to !== from) { const q = [...(S.queue || [])]; q.splice(to, 0, q.splice(from, 1)[0]); sendQueue(q); }
+    else { upKey = ""; drawUpNext(); }
+  };
+  grip.addEventListener("pointermove", move); grip.addEventListener("pointerup", up); grip.addEventListener("pointercancel", up);
+});
+
 $("clearQ").onclick = async () => {
   $("clearQ").disabled = true;
   try { S = await api("/api/queue/clear", {}); upKey = ""; render(); toast("Queue cleared"); }
