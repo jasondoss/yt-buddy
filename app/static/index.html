@@ -305,6 +305,14 @@
     100% { transform: translate(-50%, -80%) scale(.7); opacity: 0; }
   }
   @media (prefers-reduced-motion: reduce) { .parade { display: none; } }
+  /* phone: the tab bar stays pinned to the top while you scroll */
+  body:not(.wide) #remoteView > .tabs:not(.side-tabs) { position: sticky; top: 0; z-index: 40;
+    margin: 0 -16px 14px; padding: calc(6px + env(safe-area-inset-top)) 16px 8px; border: none; border-radius: 0;
+    background: rgba(15, 15, 16, .92); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    border-bottom: 1px solid transparent; transition: border-color .2s, box-shadow .2s; }
+  body:not(.wide) #remoteView > .tabs.stuck { border-bottom-color: var(--line); box-shadow: 0 6px 16px rgba(0,0,0,.45); }
+  body:not(.wide) #remoteView > .tabs:not(.side-tabs) button { background: transparent; }
+  body:not(.wide) #remoteView > .tabs:not(.side-tabs) button.active { background: #2c2c32; }
   .x { flex: 0 0 auto !important; width: 34px; color: var(--dim); }
 </style>
 </head>
@@ -1563,6 +1571,14 @@ function videoMenu(id) {
     else if (m === "puke") setTimeout(() => setHurl(id, nextHurl(id)), 150);
   });
 }
+
+// pinned tab bar: add a shadow once it's stuck to the top
+(() => {
+  const bar = document.querySelector("#remoteView > .tabs:not(.side-tabs)");
+  const mark = document.createElement("div"); mark.style.height = "1px"; mark.style.marginBottom = "-1px";
+  bar.before(mark);
+  new IntersectionObserver(([e]) => bar.classList.toggle("stuck", !e.isIntersecting)).observe(mark);
+})();
 
 // first layout: columns on a wide screen, and load the Subs column there
 applyLayout();
