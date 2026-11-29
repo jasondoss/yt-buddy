@@ -326,6 +326,16 @@
   .m.live-m { color: #ff6b6b; font-weight: 600; } .m.up-m { color: #e6c24a; }
   .np-live { display: flex; align-items: center; gap: 8px; margin-top: 14px; font-size: 13px; }
   .np-live .live-pill { position: static; box-shadow: none; }
+  .card-toggle { display: flex; align-items: center; gap: 8px; background: none; border: none; padding: 0; color: inherit; min-width: 0; }
+  .card-toggle h2 { margin: 0; }
+  .card-toggle .chev { color: var(--dim); font-size: 13px; width: 12px; transition: transform .2s; }
+  #chCard.shut .chev { transform: rotate(-90deg); }
+  #chCard.shut .sec-h { margin-bottom: 0; }
+  #chCard.shut #chCardBody, #chCard.shut #chCardBtns { display: none; }
+  .card-toggle h2 { white-space: nowrap; }
+  .card-btns { display: flex; gap: 6px; }
+  #chCount { white-space: nowrap; display: none; }
+  #chCard.shut #chCount { display: inline; }
   .x { flex: 0 0 auto !important; width: 34px; color: var(--dim); }
 </style>
 </head>
@@ -399,16 +409,18 @@
     </div>
 
     <div id="tab-subs" class="hidden">
-      <div class="card">
-        <div class="sec-h"><h2>Your channels</h2>
-          <span style="display:flex;gap:6px"><button id="orgBtn">Organize</button><button id="addChBtn">+ Add</button></span>
+      <div class="card" id="chCard">
+        <div class="sec-h"><button id="chCardToggle" class="card-toggle" title="Show / hide"><span class="chev">▾</span><h2>Your channels</h2><span id="chCount" class="muted small"></span></button>
+          <span id="chCardBtns" class="card-btns"><button id="orgBtn">Organize</button><button id="addChBtn">+ Add</button></span>
         </div>
+        <div id="chCardBody">
         <form id="addChForm" class="sbox hidden" autocomplete="off" style="margin-bottom:10px">
           <input id="addChIn" type="text" placeholder="@handle or channel link">
           <button class="primary" type="submit">Add</button>
         </form>
         <div id="favs"></div>
         <div id="favsEmpty" class="when hidden">No saved channels yet. Tap a channel name on any video, then ☆ Save.</div>
+        </div>
       </div>
       <div class="card">
         <div class="sec-h"><h2>Latest uploads</h2>
@@ -956,6 +968,7 @@ function drawFavs() {
   if (organizing) html += `<button id="newGrpBtn" class="more">+ New group</button>
     <div class="org-hint">Tap a channel to move it to a group or reorder it.${matchMedia("(pointer: fine)").matches ? " Or drag it." : ""}</div>`;
   $("favs").innerHTML = html;
+  $("chCount").textContent = favs.length ? `${favs.length}${groups.length ? ` · ${groups.length} group${groups.length > 1 ? "s" : ""}` : ""}` : "";
   $("favsEmpty").classList.toggle("hidden", favs.length > 0 || organizing);
   $("orgBtn").textContent = organizing ? "Done" : "Organize";
   $("orgBtn").classList.toggle("primary", organizing);
@@ -963,6 +976,13 @@ function drawFavs() {
   if ($("newGrpBtn")) $("newGrpBtn").onclick = () => nameSheet("New group", "", n => subsCall("/api/groups", { name: n }));
 }
 $("orgBtn").onclick = () => { organizing = !organizing; drawFavs(); };
+// the whole "Your channels" box folds up (remembered per device)
+function setChCard(shut) {
+  $("chCard").classList.toggle("shut", shut);
+  try { localStorage.setItem("ytr-chCardShut", shut ? "1" : "0"); } catch {}
+}
+$("chCardToggle").onclick = () => { if (organizing) { organizing = false; drawFavs(); } setChCard(!$("chCard").classList.contains("shut")); };
+try { setChCard(localStorage.getItem("ytr-chCardShut") === "1"); } catch {}
 
 $("favs").addEventListener("click", ev => {
   const t = ev.target.closest("button, .fav.org"); if (!t) return;
