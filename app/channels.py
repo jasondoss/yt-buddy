@@ -483,6 +483,7 @@ async def video_details(http: aiohttp.ClientSession, vid: str) -> dict:
     if vid in _details_cache:
         return _details_cache[vid]
     out: dict[str, Any] = {"published": None, "published_text": None, "views": None, "channel_id": None,
+                           "title": None, "author": None, "length": None, "upcoming": False,
                            "live": False, "watching": None}
     timeout = aiohttp.ClientTimeout(total=8)
     try:
@@ -494,6 +495,10 @@ async def video_details(http: aiohttp.ClientSession, vid: str) -> dict:
                 out["published"] = live.get("startTimestamp") or mf.get("publishDate") or mf.get("uploadDate")
                 vd = d.get("videoDetails") or {}
                 out["live"] = bool(vd.get("isLive") or live.get("isLiveNow"))
+                out["upcoming"] = bool(vd.get("isUpcoming")) and not out["live"]
+                out["title"], out["author"] = vd.get("title"), vd.get("author")
+                if str(vd.get("lengthSeconds", "")).isdigit() and int(vd["lengthSeconds"]) > 0:
+                    out["length"] = int(vd["lengthSeconds"])
                 if str(vd.get("viewCount", "")).isdigit():
                     out["views"] = int(vd["viewCount"])
                 out["channel_id"] = vd.get("channelId") or mf.get("externalChannelId")

@@ -17,7 +17,7 @@ from typing import Optional
 
 from .lounge import LoungeManager
 from .search import search as yt_search
-from .channels import debug_live, get_channel, resolve_channel, subs_feed, video_details
+from .channels import _short_views, debug_live, get_channel, resolve_channel, subs_feed, video_details
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("pyytlounge").setLevel(logging.WARNING)
@@ -134,6 +134,32 @@ async def seek(b: SeekBody):
 @app.post("/api/volume")
 async def volume(b: VolumeBody):
     return await run(mgr.volume(b.volume))
+
+
+@app.get("/api/video/info")
+async def video_info(url: str):
+    """Everything worth showing about one video from a pasted link: title, channel, length, live/upcoming."""
+    vid = parse_video_id(url)
+    m = await mgr._lookup_meta(vid)
+    try:
+        d = await video_details(mgr._http, vid)
+    except Exception:
+        d = {}
+    secs = d.get("length")
+    dur = None
+    if secs:
+        h, mi, se = secs // 3600, secs % 3600 // 60, secs % 60
+        dur = f"{h}:{mi:02d}:{se:02d}" if h else f"{mi}:{se:02d}"
+    title = m.get("title") or d.get("title")
+    if not title:
+        raise HTTPException(404, "Couldn't find that video (private or removed?)")
+    cid = m.get("channel_id") or d.get("channel_id")
+    mgr.remember(vid, title=title, author=m.get("author") or d.get("author"), channel_id=cid)
+    views = d.get("views")
+    return {"id": vid, "title": title, "channel": m.get("author") or d.get("author"), "channel_id": cid,
+            "duration": dur, "live": bool(d.get("live")), "upcoming": bool(d.get("upcoming")),
+            "views": _short_views(views) if views is not None and not d.get("live") else None,
+            "published": d.get("published"), "thumb": f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg"}
 
 
 @app.post("/api/video")

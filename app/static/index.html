@@ -366,6 +366,7 @@
   @keyframes livering { 50% { box-shadow: 0 0 0 2.5px #e3262f, 0 0 0 4.5px var(--card), 0 0 14px 4px rgba(227,38,47,.45); } }
   .av-live { position: absolute; left: 50%; top: 44px; transform: translateX(-50%); background: #e3262f; color: #fff;
     font-size: 9px; font-weight: 800; letter-spacing: .05em; padding: 1px 5px; border-radius: 4px; border: 2px solid var(--card); }
+  .link-note { font-size: 12px; color: var(--dim); margin-bottom: 4px; }
   .x { flex: 0 0 auto !important; width: 34px; color: var(--dim); }
 </style>
 </head>
@@ -411,7 +412,7 @@
     <div id="tab-search">
       <div class="card">
         <form id="sform" class="sbox" autocomplete="off">
-          <input id="q" type="text" placeholder="Search YouTube" enterkeyhint="search">
+          <input id="q" type="text" placeholder="Search, or paste a YouTube link" enterkeyhint="search">
           <button class="primary" type="submit">Search</button>
         </form>
         <div class="filters">
@@ -566,16 +567,6 @@
         </span>
       </div>
       <div id="upList"></div>
-    </div>
-
-    <div class="card">
-      <h2>Play a video</h2>
-      <input id="url" type="text" placeholder="Paste a YouTube link or video ID" autocomplete="off">
-      <div class="row mt">
-        <button id="playNow" class="primary">Play now</button>
-        <button id="queueIt">Add to queue</button>
-      </div>
-      <div id="urlErr" class="err"></div>
     </div>
 
     <div class="card">
@@ -750,16 +741,6 @@ $("vol").addEventListener("input", () => {
   volTimer = setTimeout(() => api("/api/volume", { volume: Number($("vol").value) }).catch(e => toast(e.message)), 150);
 });
 
-// play / queue
-async function sendVideo(queue) {
-  $("urlErr").textContent = "";
-  const url = $("url").value.trim(); if (!url) return;
-  try { await api("/api/video", { url, queue }); toast(queue ? "Added to queue" : "Playing on the TV"); $("url").value = ""; setTimeout(poll, 800); }
-  catch (e) { $("urlErr").textContent = e.message; }
-}
-$("playNow").onclick = () => sendVideo(false);
-$("queueIt").onclick = () => sendVideo(true);
-$("url").addEventListener("keydown", e => { if (e.key === "Enter") sendVideo(false); });
 
 // d-pad
 document.querySelectorAll("[data-key]").forEach(b => b.onclick = () => api("/api/dpad", { key: b.dataset.key }).catch(e => toast(e.message)));
@@ -981,9 +962,38 @@ function sortShown() {
   else if (sort === "views") shown.sort((a, b) => (b.views_n ?? -1) - (a.views_n ?? -1));
 }
 
+// links pasted into search: a video shows as one card, a channel opens its page
+const VIDEO_LINK = /(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|live\/|embed\/)|youtu\.be\/|music\.youtube\.com\/watch\?(?:.*&)?v=)([A-Za-z0-9_-]{11})/i;
+const CHANNEL_LINK = /^(?:https?:\/\/)?(?:www\.|m\.)?youtube\.com\/(?:@[\w.-]+|channel\/UC[\w-]{22}|c\/[\w.-]+|user\/[\w.-]+)\/?(?:[?#].*)?$|^@[\w.-]{3,}$/i;
+async function openLink(q) {
+  const v = q.match(VIDEO_LINK);
+  if (v) {
+    lastQ = ""; nextTok = null; shown = [];
+    $("resultsCard").classList.remove("hidden"); $("results").innerHTML = ""; $("moreBtn").classList.add("hidden");
+    $("sstatus").textContent = "Looking up that link…"; $("sstatus").classList.remove("hidden");
+    try {
+      const info = await api(`/api/video/info?url=${encodeURIComponent(v[1])}`);
+      const when = info.published ? new Date(info.published) : null;
+      info.published = when && !isNaN(when) ? relAgo(when.getTime()) : null;
+      shown = [info];
+      $("results").innerHTML = `<div class="link-note">🔗 From your link</div>` + resultHTML(info);
+      $("sstatus").classList.add("hidden");
+      markPlaying(true); render();
+    } catch (e) { $("sstatus").textContent = e.message; }
+    return true;
+  }
+  if (CHANNEL_LINK.test(q)) {
+    try { const { id } = await api(`/api/resolve?url=${encodeURIComponent(q)}`); openChannel(id); }
+    catch (e) { toast(e.message); }
+    return true;
+  }
+  return false;
+}
+
 async function doSearch(q, more = false, emptyStreak = 0) {
   if (loading) return;
   q = (q || "").trim();
+  if (!more && (VIDEO_LINK.test(q) || CHANNEL_LINK.test(q))) { $("q").blur(); return openLink(q); }
   if (!more) { if (!q) return; lastQ = q; nextTok = null; shown = []; $("results").innerHTML = ""; addRecent(q); $("q").blur(); }
   loading = true;
   $("resultsCard").classList.remove("hidden");
@@ -1025,6 +1035,11 @@ async function doSearch(q, more = false, emptyStreak = 0) {
   };
 });
 $("sform").addEventListener("submit", ev => { ev.preventDefault(); doSearch($("q").value); });
+// pasting a link goes straight to it, no need to press Search
+$("q").addEventListener("paste", () => setTimeout(() => {
+  const q = $("q").value.trim();
+  if (VIDEO_LINK.test(q) || CHANNEL_LINK.test(q)) doSearch(q);
+}, 0));
 $("moreBtn").onclick = () => doSearch(lastQ, true);
 // auto-load more when the button scrolls into view
 new IntersectionObserver(es => { if (es[0].isIntersecting && nextTok && !loading) doSearch(lastQ, true); }).observe($("moreBtn"));
