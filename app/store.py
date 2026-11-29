@@ -135,7 +135,7 @@ class Favorites(JsonStore):
 
 
 class History(JsonStore):
-    """Most recent first: [{id, title, author, channel_id, played_at}]."""
+    """Most recent first: [{id, title, author, channel_id, played_at, pos, dur}] (pos/dur = how far you got, seconds)."""
 
     MAX = 300
 
@@ -153,6 +153,22 @@ class History(JsonStore):
                                  "channel_id": channel_id, "played_at": now})
             del self.data[self.MAX:]
         self.save()
+
+    _dirty = False
+
+    def progress(self, vid: str, pos: float, dur: float) -> None:
+        """Remember the furthest point reached (kept in memory; flush() writes it out)."""
+        for h in self.data[:5]:
+            if h["id"] == vid:
+                if pos > (h.get("pos") or 0) + 1 or h.get("dur") != round(dur):
+                    h["pos"], h["dur"] = round(max(pos, h.get("pos") or 0)), round(dur)
+                    self._dirty = True
+                return
+
+    def flush(self) -> None:
+        if self._dirty:
+            self._dirty = False
+            self.save()
 
     def remove(self, index_played_at: float) -> None:
         self.data = [h for h in self.data if h["played_at"] != index_played_at]

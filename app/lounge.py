@@ -54,6 +54,7 @@ class _Listener(EventListener):
     async def playback_state_changed(self, e: PlaybackStateEvent) -> None:
         self.mgr._set(state=STATE_NAMES.get(e.state, "unknown"),
                       current_time=e.current_time, duration=e.duration)
+        self.mgr._note_progress()
 
     async def now_playing_changed(self, e: NowPlayingEvent) -> None:
         upd: dict[str, Any] = {"state": STATE_NAMES.get(e.state, "unknown")}
@@ -65,6 +66,8 @@ class _Listener(EventListener):
             q = self.mgr.status["queue"]
             self.mgr.status["queue"] = q[q.index(e.video_id) + 1:]
         if e.video_id != self.mgr.status.get("video_id"):
+            self.mgr._note_progress()
+            self.mgr.history.flush()
             upd["video_id"] = e.video_id
             upd["title"] = upd["author"] = upd["channel_id"] = None
             upd["published"] = upd["published_text"] = upd["views"] = None
@@ -122,6 +125,7 @@ class LoungeManager:
     # ---------- lifecycle ----------
     async def start(self) -> None:
         self._http = aiohttp.ClientSession()
+        self._ticker = asyncio.create_task(self._progress_loop())
         self.api = YtLoungeApi(DEVICE_NAME, _Listener(self), logger=log)
         await self.api.__aenter__()
         if AUTH_FILE.exists():
@@ -132,7 +136,36 @@ class LoungeManager:
                 log.exception("Could not load saved pairing; ignoring it")
         self._restart_loop()
 
+    def _note_progress(self) -> None:
+        """How far into the current video the TV is, for History's progress bars."""
+        st = self.status
+        vid, dur = st.get("video_id"), st.get("duration") or 0
+        if not vid or dur <= 0 or st.get("live"):
+            return
+        pos = st.get("current_time") or 0
+        if st.get("state") == "playing":
+            pos += time.time() - st.get("updated_at", time.time())
+        if st.get("state") == "ended":
+            pos = dur
+        self.history.progress(vid, min(pos, dur), dur)
+
+    async def _progress_loop(self) -> None:
+        n = 0
+        while True:
+            await asyncio.sleep(15)
+            try:
+                if self.status.get("connected"):
+                    self._note_progress()
+                n += 1
+                if n % 4 == 0:  # write to disk about once a minute
+                    self.history.flush()
+            except Exception:
+                log.debug("progress tick failed", exc_info=True)
+
     async def stop(self) -> None:
+        if getattr(self, "_ticker", None):
+            self._ticker.cancel()
+        self.history.flush()
         if self._task:
             self._task.cancel()
         if self.api:

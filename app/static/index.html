@@ -352,7 +352,7 @@
   @keyframes bump { 40% { transform: scale(1.12); } 100% { transform: scale(1); } }
   /* now playing badge in lists */
   .res.is-playing .th { box-shadow: 0 0 0 2px #3d8bff; }
-  .np-badge { position: absolute; left: 5px; bottom: 5px; z-index: 2; display: inline-flex; align-items: center; gap: 5px;
+  .np-badge { position: absolute; left: 5px; bottom: 8px; z-index: 2; display: inline-flex; align-items: center; gap: 5px;
     background: rgba(13, 30, 58, .92); color: #9cc9ff; font-size: 9.5px; font-weight: 800; letter-spacing: .05em; padding: 3px 6px; border-radius: 5px; }
   .eq { display: inline-flex; align-items: flex-end; gap: 1.5px; height: 9px; }
   .eq i { width: 2.5px; background: #6fb0ff; border-radius: 1px; animation: eq .9s ease-in-out infinite; }
@@ -367,6 +367,14 @@
   .av-live { position: absolute; left: 50%; top: 44px; transform: translateX(-50%); background: #e3262f; color: #fff;
     font-size: 9px; font-weight: 800; letter-spacing: .05em; padding: 1px 5px; border-radius: 4px; border: 2px solid var(--card); }
   .link-note { font-size: 12px; color: var(--dim); margin-bottom: 4px; }
+  /* watched before */
+  .res.seen { opacity: .55; } .res.seen-part { opacity: .8; }
+  .res.seen:hover, .res.seen-part:hover, .res.seen.is-playing, .res.seen-part.is-playing { opacity: 1; }
+  .wbar { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(255,255,255,.25); z-index: 2; }
+  .wbar i { display: block; height: 100%; background: #ff3b3b; }
+  .wtag { position: absolute; left: 5px; top: 5px; z-index: 2; background: rgba(0,0,0,.8); color: #cfcfd6; font-size: 9.5px;
+    font-weight: 800; letter-spacing: .05em; padding: 2px 6px; border-radius: 4px; }
+  .th .dur { bottom: 8px; }
   .x { flex: 0 0 auto !important; width: 34px; color: var(--dim); }
 </style>
 </head>
@@ -859,8 +867,13 @@ function resultHTML(r, opts = {}) {
   const thumb = r.thumb || `https://i.ytimg.com/vi/${r.id}/mqdefault.jpg`;
   vidInfo[r.id] = { ...(vidInfo[r.id] || {}), ...r };
   const lvl = hurled.get(r.id) || 0;
-  return `<div class="res${opts.cls ? " " + opts.cls : ""}" data-id="${esc(r.id)}">
-    <div class="th${r.live ? " is-live" : ""}${lvl ? " gross" : ""}${lvl > 1 ? " stinky" : ""}" style="background-image:url(${esc(thumb)})">${badge}${lvl ? pukeHTML(r.id, false, lvl) : ""}</div>
+  // watched before? dim it a little and show how far you got
+  const w = watched.get(r.id), done = w && (w.pct == null || w.pct >= .9);
+  const seenCls = w && !opts.noSeen && !r.live ? (done ? " seen" : " seen-part") : "";
+  const wbar = w && w.pct != null && !r.live ? `<span class="wbar"><i style="width:${Math.max(4, Math.min(100, w.pct * 100)).toFixed(0)}%"></i></span>` : "";
+  const wtag = done && !r.live ? '<span class="wtag">✓ WATCHED</span>' : "";
+  return `<div class="res${opts.cls ? " " + opts.cls : ""}${seenCls}" data-id="${esc(r.id)}">
+    <div class="th${r.live ? " is-live" : ""}${lvl ? " gross" : ""}${lvl > 1 ? " stinky" : ""}" style="background-image:url(${esc(thumb)})">${badge}${wtag}${wbar}${lvl ? pukeHTML(r.id, false, lvl) : ""}</div>
     <div class="info">
       <div class="trow"><div class="t">${esc(cleanTitle(r.title) || r.id)}</div><button class="kebab" data-menu title="More">⋮</button></div>
       ${ch ? `<div class="m">${chHTML}</div>` : ""}
@@ -928,6 +941,7 @@ function flyToPlayer(row, queue) {
 var markedId = null, markedState = null;
 function markPlaying(force = false) {
   const id = S?.connected ? S.video_id : null;
+  if (id && id !== markedId && markedId !== null) setTimeout(() => refreshWatched(true), 4000);  // the one that just ended dims
   // nothing to do unless the video/state changed or a list was redrawn with an unmarked copy of it
   if (id === markedId && !force && !(id && document.querySelector(`.res[data-id="${CSS.escape(id)}"]:not(.is-playing)`))) return;
   markedId = id;
@@ -1343,6 +1357,35 @@ function pubText(st) {
   return parts.length ? "📅 " + parts.join(" · ") : "";
 }
 
+// ---------- watched videos (from History): dimmed elsewhere, with a progress bar ----------
+var watched = new Map();  // video id -> { pct: 0..1 or null if unknown }
+function setWatched(hist) {
+  const m = new Map();
+  for (const h of hist) {
+    const pct = h.dur ? Math.min(1, (h.pos || 0) / h.dur) : null;
+    const cur = m.get(h.id);
+    if (!cur || (pct ?? 0) > (cur.pct ?? 0)) m.set(h.id, { pct });
+  }
+  watched = m;
+}
+async function refreshWatched(redraw) {
+  try { setWatched(await api("/api/history")); } catch { return; }
+  if (!redraw) return;
+  // re-tag rows already on screen without rebuilding the lists
+  document.querySelectorAll(".res[data-id]").forEach(row => {
+    if (row.closest("#hist")) return;
+    const w = watched.get(row.dataset.id), th = row.querySelector(".th");
+    if (!w || !th || row.querySelector(".live-pill")) return;
+    const done = w.pct == null || w.pct >= .9;
+    row.classList.toggle("seen", done); row.classList.toggle("seen-part", !done);
+    th.querySelector(".wbar")?.remove(); th.querySelector(".wtag")?.remove();
+    if (done) th.insertAdjacentHTML("beforeend", '<span class="wtag">✓ WATCHED</span>');
+    if (w.pct != null) th.insertAdjacentHTML("beforeend", `<span class="wbar"><i style="width:${Math.max(4, w.pct * 100).toFixed(0)}%"></i></span>`);
+  });
+}
+refreshWatched(false);
+setInterval(() => refreshWatched(true), 60e3);
+
 // ---------- up next / queue ----------
 let upKey = "";
 function qRow(v, label, i) {
@@ -1430,8 +1473,8 @@ function ago(ts) {
 }
 async function loadHist() {
   try {
-    const h = await api("/api/history");
-    $("hist").innerHTML = h.map(x => resultHTML({ ...x, channel: x.author }, {
+    const h = await api("/api/history"); setWatched(h);
+    $("hist").innerHTML = h.map(x => resultHTML({ ...x, channel: x.author }, { noSeen: true,
       meta: "Played " + ago(x.played_at),
       extra: `<button class="x" data-hist="${x.played_at}" title="Remove">✕</button>`,
     })).join("");
