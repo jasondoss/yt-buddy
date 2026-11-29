@@ -394,6 +394,11 @@
   .qclear { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 28px; height: 28px; padding: 0;
     border-radius: 50%; border: none; background: #2c2c32; color: var(--dim); font-size: 13px; }
   .qclear:hover { color: var(--text); background: #3a3a42; }
+  /* share */
+  .shico { width: 17px; height: 17px; fill: currentColor; vertical-align: -3px; }
+  .kebab.copied, .np-share.copied { color: #3ecf8e !important; font-size: 16px; font-weight: 800; animation: pop .35s cubic-bezier(.3,1.6,.5,1); }
+  .np-actions .np-share { flex: 0 0 46px !important; padding: 8px 0; }
+  .np-share.copied { background: #163a28; border-color: #1f7a4a; }
   .x { flex: 0 0 auto !important; width: 34px; color: var(--dim); }
 </style>
 </head>
@@ -568,6 +573,7 @@
         <div class="np-actions">
           <button id="npLater">🕒 Save for later</button>
           <button id="npPuke" class="puke-btn">🤮 Dislike</button>
+          <button id="npShare" class="np-share" title="Copy a link to this spot in the video"><svg viewBox="0 0 24 24" class="shico"><path d="M12 3l4.5 4.5-1.4 1.4L13 6.8V15h-2V6.8L8.9 8.9 7.5 7.5 12 3zM5 13h2v6h10v-6h2v8H5v-8z"/></svg></button>
         </div>
         <button id="npSkip" class="skip-btn hidden">⏭ Skip this garbage</button>
         <div id="bar" class="bar"><div class="track"></div><div id="fill" class="fill"></div></div>
@@ -1822,6 +1828,20 @@ $("npLater").onclick = () => S?.video_id && toggleLater(S.video_id);
 loadLater();
 
 // ---------- ⋮ menu on any video ----------
+/** Copy a video's link (at a time, if given). The button flips to a green ✓ for a moment. */
+async function shareVideo(id, at = null, btn = null) {
+  const t = at && at > 5 ? Math.floor(at) : 0;
+  const url = `https://youtu.be/${id}` + (t ? `?t=${t}` : "");
+  const ok = await copyText(url);
+  if (btn) {
+    const was = btn.innerHTML;
+    btn.classList.add("copied"); btn.innerHTML = "✓";
+    setTimeout(() => { btn.classList.remove("copied"); btn.innerHTML = was; }, 1300);
+  }
+  toast(ok ? `🔗 Link copied${t ? ` (starts at ${fmt(t)})` : ""}` : url);
+}
+$("npShare").onclick = () => S?.video_id && shareVideo(S.video_id, S.live ? 0 : curTime(), $("npShare"));
+
 async function copyText(t) {
   try { await navigator.clipboard.writeText(t); return true; } catch {}
   const ta = document.createElement("textarea"); ta.value = t; ta.style.position = "fixed"; ta.style.opacity = "0";
