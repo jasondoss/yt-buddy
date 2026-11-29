@@ -68,6 +68,7 @@ class _Listener(EventListener):
             upd["video_id"] = e.video_id
             upd["title"] = upd["author"] = upd["channel_id"] = None
             upd["published"] = upd["published_text"] = upd["views"] = None
+            upd["live"] = False
             if e.video_id:
                 asyncio.create_task(self.mgr._on_new_video(e.video_id))
         self.mgr._set(**upd)
@@ -111,7 +112,7 @@ class LoungeManager:
             "state": "stopped", "current_time": 0.0, "duration": 0.0,
             "volume": None, "muted": False, "updated_at": time.time(),
             "autoplay": None, "up_next": None, "queue": [],
-            "published": None, "published_text": None, "views": None,
+            "published": None, "published_text": None, "views": None, "live": False,
         }
 
     def _set(self, **kw: Any) -> None:
@@ -346,7 +347,8 @@ class LoungeManager:
         if d.get("channel_id"):
             self.meta.setdefault(vid, {}).setdefault("channel_id", d["channel_id"])
         if self.status.get("video_id") == vid:
-            upd = {"published": d.get("published"), "published_text": d.get("published_text"), "views": d.get("views")}
+            upd = {"published": d.get("published"), "published_text": d.get("published_text"), "views": d.get("views"),
+                   "live": bool(d.get("live"))}
             if d.get("channel_id") and not self.status.get("channel_id"):
                 upd["channel_id"] = d["channel_id"]
             self.status.update(upd)  # (not _set: that would nudge the progress bar's clock)

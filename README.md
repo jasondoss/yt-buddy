@@ -82,7 +82,7 @@ After editing `env`: `systemctl restart yt-buddy`. Logs: `journalctl -u yt-buddy
 | POST | /api/queue/clear | – |
 | POST | /api/autoplay | `{"on": false}` |
 | POST | /api/dpad | `{"key": "UP\|DOWN\|LEFT\|RIGHT\|ENTER\|BACK"}` |
-| GET | /api/search?q=…&time=hour\|day\|2days\|week\|month&sort=newest\|views&length=short\|medium\|long&next=<token> | – |
+| GET | /api/search?q=…&time=hour\|day\|2days\|week\|month\|live&sort=newest\|views&length=short\|medium\|long&next=<token> | – |
 | GET | /api/channel/{UC…id}[?sort=popular] | – (latest ~15 videos, or the most viewed) |
 | GET | /api/resolve?url=@handle | – |
 | GET / POST | /api/favorites | `{"id": "UC…", "name": "…"}` |

@@ -46,6 +46,8 @@ def _varint(n: int) -> bytes:
 
 def build_params(time: str = "", sort: str = "", length: str = "") -> str:
     inner = b""
+    if time == "live":
+        inner += b"\x40\x01"  # filters field 8: live right now
     if time in TIME_FILTERS:
         inner += b"\x08" + _varint(TIME_FILTERS[time][0])
     inner += b"\x10\x01"  # videos only (skips channels, playlists, mixes)
@@ -97,6 +99,8 @@ def apply_filters(results: list[dict], time: str = "", length: str = "") -> list
     """Belt-and-suspenders: enforce filters locally in case YouTube is loose about them."""
     out = []
     for r in results:
+        if time == "live" and not r.get("live"):
+            continue
         if time in TIME_FILTERS:
             if not r["live"]:  # live-right-now always counts as recent
                 # YouTube floors ages ("1 day ago" = 24-47h), so the 2-day cutoff is strict;
@@ -113,11 +117,11 @@ def apply_filters(results: list[dict], time: str = "", length: str = "") -> list
 
 
 def _enrich(r: dict) -> dict:
-    r["age_s"] = 0 if r.get("live") else age_seconds(r.get("published"))
+    r["age_s"] = 0 if r.get("live") or r.get("upcoming") else age_seconds(r.get("published"))
     r["views_n"] = view_count(r.get("views"))
     r["dur_s"] = duration_seconds(r.get("duration"))
     r["short"] = bool(r.get("short")) or "#shorts" in (r.get("title") or "").lower() or (
-        not r.get("live") and r["dur_s"] is not None and r["dur_s"] <= 60)
+        not r.get("live") and not r.get("upcoming") and r["dur_s"] is not None and r["dur_s"] <= 60)
     return r
 
 
@@ -157,9 +161,15 @@ def _parse(data: dict) -> tuple[list[dict], Optional[str]]:
         if not vid or vid in seen:
             continue
         seen.add(vid)
-        badges = " ".join(
-            (b.get("metadataBadgeRenderer") or {}).get("label", "") for b in vr.get("badges", [])
-        )
+        badge_bits = [(b.get("metadataBadgeRenderer") or {}) for b in vr.get("badges", [])]
+        badges = " ".join(f'{b.get("label", "")} {b.get("style", "")}' for b in badge_bits).upper()
+        overlay_styles = " ".join(str(ov.get("style", "")) for ov in
+                                  _walk(vr.get("thumbnailOverlays", []), "thumbnailOverlayTimeStatusRenderer")).upper()
+        views_txt = (_text(vr.get("viewCountText")) or "").lower()
+        live = ("LIVE_NOW" in badges or "LIVE" in badges.split() or overlay_styles.split().count("LIVE") > 0
+                or "watching" in views_txt)
+        upcoming = "upcomingEventData" in vr or "UPCOMING" in overlay_styles
+        start_ts = (vr.get("upcomingEventData") or {}).get("startTime")
         owner = (vr.get("ownerText") or vr.get("longBylineText") or {}).get("runs") or [{}]
         channel_id = ((owner[0].get("navigationEndpoint") or {}).get("browseEndpoint") or {}).get("browseId")
         duration = _text(vr.get("lengthText"))
@@ -180,8 +190,11 @@ def _parse(data: dict) -> tuple[list[dict], Optional[str]]:
             "duration": duration,
             "views": _text(vr.get("shortViewCountText")) or _text(vr.get("viewCountText")),
             "published": _text(vr.get("publishedTimeText")),
-            "live": "LIVE" in badges.upper(),
-            "short": short,
+            "live": live and not upcoming,
+            "upcoming": upcoming,
+            "start_ts": int(start_ts) if str(start_ts or "").isdigit() else None,
+            "watching": _text(vr.get("viewCountText")) if live else None,
+            "short": short and not live,
             "thumb": f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
         })
     token = None

@@ -228,8 +228,11 @@ def _ytdlp_resolve(url: str) -> Optional[str]:
     return info.get("channel_id") or info.get("id")
 
 
-# video id -> (length text like "12:34", is live). Lengths never change, so this only grows.
+# video id -> (length text like "12:34", False). Only finished videos: lengths never change, so this only grows.
 _durations: dict[str, tuple[Optional[str], bool]] = {}
+# video id -> (when checked, {"live": bool, "upcoming": bool, "start_ts": int|None, "watching": str|None})
+_live_state: dict[str, tuple[float, dict]] = {}
+_LIVE_TTL = 240
 _DUR_MAX = 20000
 _dur_tried: dict[str, float] = {}  # video id -> when we last looked and found no length (premieres, etc.)
 _DUR_RETRY = 1800
@@ -244,11 +247,44 @@ async def _learn_durations(http: aiohttp.ClientSession, cid: str) -> None:
         return
     videos, _ = _parse(data)
     for v in videos:
-        if v.get("duration") or v.get("live"):
-            _durations[v["id"]] = (v.get("duration"), bool(v.get("live")))
+        if v.get("duration") and not v.get("live"):
+            _durations[v["id"]] = (v.get("duration"), False)
+        elif v.get("live") or v.get("upcoming"):
+            _live_state[v["id"]] = (time.time(), {k: v.get(k) for k in ("live", "upcoming", "start_ts", "watching")})
     if len(_durations) > _DUR_MAX:  # trim the oldest entries
         for k in list(_durations)[: len(_durations) - _DUR_MAX]:
             del _durations[k]
+
+
+async def _check_stream(http: aiohttp.ClientSession, vid: str) -> None:
+    """For feed videos with no length: is it live right now, coming up, or a finished stream (then learn its length)?"""
+    try:
+        async with http.post(PLAYER_URL, json={"context": _CTX, "videoId": vid},
+                             timeout=aiohttp.ClientTimeout(total=8)) as r:
+            if r.status != 200:
+                return
+            d = await r.json()
+    except Exception as e:
+        log.debug("stream check failed for %s: %s", vid, e)
+        return
+    vd = d.get("videoDetails") or {}
+    lbd = ((d.get("microformat") or {}).get("playerMicroformatRenderer") or {}).get("liveBroadcastDetails") or {}
+    live = bool(vd.get("isLive") or lbd.get("isLiveNow"))
+    upcoming = bool(vd.get("isUpcoming")) and not live
+    secs = int(vd["lengthSeconds"]) if str(vd.get("lengthSeconds", "")).isdigit() else 0
+    if not live and not upcoming and secs:
+        h, m, s = secs // 3600, secs % 3600 // 60, secs % 60
+        _durations[vid] = (f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}", False)
+        _live_state.pop(vid, None)
+        return
+    start = lbd.get("startTimestamp")
+    start_ts = None
+    if upcoming and start:
+        try:
+            start_ts = int(datetime.fromisoformat(start.replace("Z", "+00:00")).timestamp())
+        except ValueError:
+            pass
+    _live_state[vid] = (time.time(), {"live": live, "upcoming": upcoming, "start_ts": start_ts, "watching": None})
 
 
 async def subs_feed(http: aiohttp.ClientSession, favorites: list[dict], per_channel: int = 8,
@@ -280,18 +316,34 @@ async def subs_feed(http: aiohttp.ClientSession, favorites: list[dict], per_chan
                 if v["id"] not in _durations:
                     _dur_tried[v["id"]] = now
 
+    # still no length? probably a stream: ask whether it's live, upcoming or finished (re-asked every few minutes)
+    recent = lambda v: (v.get("ts") or 0) > now - 3 * 86400
+    stale = [v["id"] for l in lists for v in l or [] if v["id"] not in _durations and recent(v)
+             and now - _live_state.get(v["id"], (0, {}))[0] > _LIVE_TTL]
+    if stale:
+        gate2 = asyncio.Semaphore(6)
+
+        async def check(vid: str):
+            async with gate2:
+                await _check_stream(http, vid)
+        await asyncio.gather(*(check(v) for v in stale[:40]))
+
     videos = []
     for l in lists:
         for v in l or []:
             if v["id"] in _durations:
-                v["duration"], live = _durations[v["id"]]
-                v["live"] = v.get("live") or live
-                _enrich(v)  # recheck: a known length of 60s or less means it's a Short
+                v["duration"], _ = _durations[v["id"]]
+                v["live"] = v["upcoming"] = False
+            elif v["id"] in _live_state:
+                v.update(_live_state[v["id"]][1])
+            _enrich(v)  # recheck: a known length of 60s or less means it's a Short
             videos.append(v)
     videos = no_shorts(videos)
+    # live right now first, then coming up soonest, then everything else newest first
     videos.sort(key=lambda v: v.get("ts") or 0, reverse=True)
+    videos.sort(key=lambda v: 0 if v.get("live") else 1 if v.get("upcoming") else 2)
     for v in videos:  # refresh "x hours ago" text from the real timestamp
-        if v.get("ts"):
+        if v.get("ts") and not v.get("upcoming"):
             v["published"] = _ago(v["ts"])
             v["age_s"] = int(time.time() - v["ts"])
     return {"videos": videos[:limit], "failed": failed}
@@ -308,7 +360,8 @@ async def video_details(http: aiohttp.ClientSession, vid: str) -> dict:
     """
     if vid in _details_cache:
         return _details_cache[vid]
-    out: dict[str, Any] = {"published": None, "published_text": None, "views": None, "channel_id": None}
+    out: dict[str, Any] = {"published": None, "published_text": None, "views": None, "channel_id": None,
+                           "live": False, "watching": None}
     timeout = aiohttp.ClientTimeout(total=8)
     try:
         async with http.post(PLAYER_URL, json={"context": _CTX, "videoId": vid}, timeout=timeout) as r:
@@ -318,6 +371,7 @@ async def video_details(http: aiohttp.ClientSession, vid: str) -> dict:
                 live = mf.get("liveBroadcastDetails") or {}
                 out["published"] = live.get("startTimestamp") or mf.get("publishDate") or mf.get("uploadDate")
                 vd = d.get("videoDetails") or {}
+                out["live"] = bool(vd.get("isLive") or live.get("isLiveNow"))
                 if str(vd.get("viewCount", "")).isdigit():
                     out["views"] = int(vd["viewCount"])
                 out["channel_id"] = vd.get("channelId") or mf.get("externalChannelId")
@@ -345,7 +399,7 @@ async def video_details(http: aiohttp.ClientSession, vid: str) -> dict:
             out["channel_id"] = out["channel_id"] or info.get("channel_id")
         except Exception as e:
             log.debug("yt-dlp lookup failed for %s: %s", vid, e)
-    if out["published"] or out["published_text"]:
+    if (out["published"] or out["published_text"]) and not out["live"]:
         _details_cache[vid] = out
     return out
 

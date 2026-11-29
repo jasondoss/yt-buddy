@@ -313,6 +313,19 @@
   body:not(.wide) #remoteView > .tabs.stuck { border-bottom-color: var(--line); box-shadow: 0 6px 16px rgba(0,0,0,.45); }
   body:not(.wide) #remoteView > .tabs:not(.side-tabs) button { background: transparent; }
   body:not(.wide) #remoteView > .tabs:not(.side-tabs) button.active { background: #2c2c32; }
+  /* live / upcoming */
+  .live-pill { position: absolute; left: 5px; top: 5px; z-index: 2; display: inline-flex; align-items: center; gap: 5px;
+    background: #e3262f; color: #fff; font-size: 11px; font-weight: 800; letter-spacing: .06em; padding: 3px 7px 3px 6px;
+    border-radius: 5px; box-shadow: 0 2px 8px rgba(227, 38, 47, .6); }
+  .live-pill i { width: 7px; height: 7px; border-radius: 50%; background: #fff; animation: livedot 1.2s ease-in-out infinite; }
+  @keyframes livedot { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .25; transform: scale(.7); } }
+  .up-pill { position: absolute; left: 5px; top: 5px; z-index: 2; background: rgba(20, 20, 24, .88); color: #ffd257;
+    font-size: 10.5px; font-weight: 800; letter-spacing: .04em; padding: 3px 7px; border-radius: 5px; border: 1px solid #6b5716; }
+  .th.is-live, .thumb.is-live { box-shadow: 0 0 0 2px #e3262f, 0 0 16px rgba(227, 38, 47, .55); animation: liveglow 2s ease-in-out infinite; }
+  @keyframes liveglow { 50% { box-shadow: 0 0 0 2px #e3262f, 0 0 6px rgba(227, 38, 47, .25); } }
+  .m.live-m { color: #ff6b6b; font-weight: 600; } .m.up-m { color: #e6c24a; }
+  .np-live { display: flex; align-items: center; gap: 8px; margin-top: 14px; font-size: 13px; }
+  .np-live .live-pill { position: static; box-shadow: none; }
   .x { flex: 0 0 auto !important; width: 34px; color: var(--dim); }
 </style>
 </head>
@@ -366,6 +379,7 @@
             <option value="">Any time</option><option value="hour">Past hour</option>
             <option value="day">Past 24 hours</option><option value="2days">Past 2 days</option>
             <option value="week">This week</option><option value="month">This month</option>
+            <option value="live">🔴 Live now</option>
           </select>
           <select id="fSort" title="Sort by">
             <option value="">Relevance</option><option value="newest">Newest first</option><option value="views">Most viewed</option>
@@ -484,6 +498,7 @@
         <button id="npSkip" class="skip-btn hidden">⏭ Skip this garbage</button>
         <div id="bar" class="bar"><div class="track"></div><div id="fill" class="fill"></div></div>
         <div class="times"><span id="tCur">0:00</span><span id="tDur">0:00</span></div>
+        <div id="npLive" class="np-live hidden"><span class="live-pill"><i></i>LIVE</span> <span class="muted">Watching live</span></div>
       </div>
       <div class="transport">
         <button data-cmd="previous" title="Previous"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg></button>
@@ -623,7 +638,11 @@ function render() {
     const fav = !!(S.channel_id && favIds.has(S.channel_id));
     $("npStar").classList.toggle("on", fav);
     $("npStar").textContent = fav ? "★ Saved" : "☆ Save channel";
-    if (!dragging) {
+    const isLive = !!S.live;
+    $("bar").classList.toggle("hidden", isLive); document.querySelector(".times").classList.toggle("hidden", isLive);
+    $("npLive").classList.toggle("hidden", !isLive);
+    $("thumb").classList.toggle("is-live", isLive);
+    if (!dragging && !isLive) {
       const t = curTime(), d = S.duration || 0;
       $("fill").style.width = d ? `${Math.min(100, t / d * 100)}%` : "0";
       $("tCur").textContent = fmt(t); $("tDur").textContent = fmt(d);
@@ -789,9 +808,20 @@ function drawChips() {
 }
 drawChips();
 
+function startsText(ts) {
+  if (!ts) return "Upcoming";
+  const d = new Date(ts * 1000), today = new Date(), tmrw = new Date(Date.now() + 86400e3);
+  const t = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  if (d.toDateString() === today.toDateString()) return `Starts today ${t}`;
+  if (d.toDateString() === tmrw.toDateString()) return `Starts tomorrow ${t}`;
+  return `Starts ${d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })} ${t}`;
+}
 function resultHTML(r, opts = {}) {
-  const meta = opts.meta ?? [r.views, r.published].filter(Boolean).join(" · ");
-  const badge = r.live ? '<span class="dur live">LIVE</span>' : r.duration ? `<span class="dur">${esc(r.duration)}</span>` : "";
+  const meta = opts.meta ?? (r.live ? ["🔴 Live now", r.watching].filter(Boolean).join(" · ")
+    : r.upcoming ? "⏰ " + startsText(r.start_ts) : [r.views, r.published].filter(Boolean).join(" · "));
+  const badge = r.live ? '<span class="live-pill"><i></i>LIVE</span>'
+    : r.upcoming ? '<span class="up-pill">⏰ UPCOMING</span>'
+    : r.duration ? `<span class="dur">${esc(r.duration)}</span>` : "";
   const ch = r.channel || "";
   const chHTML = r.channel_id && !opts.noChannelLink
     ? `<span class="ch-link" data-cid="${esc(r.channel_id)}" data-cname="${esc(ch)}">${esc(ch)}</span>` : esc(ch);
@@ -799,11 +829,11 @@ function resultHTML(r, opts = {}) {
   vidInfo[r.id] = { ...(vidInfo[r.id] || {}), ...r };
   const lvl = hurled.get(r.id) || 0;
   return `<div class="res${opts.cls ? " " + opts.cls : ""}" data-id="${esc(r.id)}">
-    <div class="th${lvl ? " gross" : ""}${lvl > 1 ? " stinky" : ""}" style="background-image:url(${esc(thumb)})">${badge}${lvl ? pukeHTML(r.id, false, lvl) : ""}</div>
+    <div class="th${r.live ? " is-live" : ""}${lvl ? " gross" : ""}${lvl > 1 ? " stinky" : ""}" style="background-image:url(${esc(thumb)})">${badge}${lvl ? pukeHTML(r.id, false, lvl) : ""}</div>
     <div class="info">
       <div class="trow"><div class="t">${esc(r.title || r.id)}</div><button class="kebab" data-menu title="More">⋮</button></div>
       ${ch ? `<div class="m">${chHTML}</div>` : ""}
-      ${meta ? `<div class="m">${esc(meta)}</div>` : ""}
+      ${meta ? `<div class="m${r.live && !opts.meta ? " live-m" : r.upcoming && !opts.meta ? " up-m" : ""}">${esc(meta)}</div>` : ""}
       <div class="acts"><button class="primary" data-act="play">Play</button><button data-act="queue">Queue</button>${opts.extra || ""}</div>
     </div></div>`;
 }
