@@ -659,7 +659,7 @@ function render() {
   if (has) {
     const bg = `url(https://i.ytimg.com/vi/${S.video_id}/hqdefault.jpg)`;
     if ($("thumb").style.backgroundImage !== bg) $("thumb").style.backgroundImage = bg;
-    $("title").textContent = S.title || S.video_id;
+    $("title").textContent = cleanTitle(S.title) || S.video_id;
     $("author").textContent = S.author || "";
     $("pubLine").textContent = pubText(S);
     const lvl = hurled.get(S.video_id) || 0;
@@ -693,7 +693,7 @@ function render() {
   if (showMini) {
     const bg = `url(https://i.ytimg.com/vi/${S.video_id}/mqdefault.jpg)`;
     if ($("miniThumb").style.backgroundImage !== bg) $("miniThumb").style.backgroundImage = bg;
-    $("miniTitle").textContent = S.title || S.video_id;
+    $("miniTitle").textContent = cleanTitle(S.title) || S.video_id;
     $("miniAuthor").textContent = S.author || "";
     $("miniProg").style.width = S.duration ? `${Math.min(100, curTime() / S.duration * 100)}%` : "0";
   }
@@ -844,6 +844,13 @@ function drawChips() {
 }
 drawChips();
 
+/** Channels stick 🔴 in titles and leave it there long after the stream ends. Out it goes: our LIVE badge tells the truth. */
+const RED_DOTS = /[\u{1F534}\u{2B55}\u{1F7E5}\u{25CF}\u{2B24}\u{26AB}\u{1F6A8}]\uFE0F?/gu;
+function cleanTitle(t) {
+  if (!t) return t;
+  const out = t.replace(RED_DOTS, " ").replace(/\s{2,}/g, " ").replace(/^[\s|:\-–—]+/, "").trim();
+  return out || t;
+}
 function startsText(ts) {
   if (!ts) return "Upcoming";
   const d = new Date(ts * 1000), today = new Date(), tmrw = new Date(Date.now() + 86400e3);
@@ -867,7 +874,7 @@ function resultHTML(r, opts = {}) {
   return `<div class="res${opts.cls ? " " + opts.cls : ""}" data-id="${esc(r.id)}">
     <div class="th${r.live ? " is-live" : ""}${lvl ? " gross" : ""}${lvl > 1 ? " stinky" : ""}" style="background-image:url(${esc(thumb)})">${badge}${lvl ? pukeHTML(r.id, false, lvl) : ""}</div>
     <div class="info">
-      <div class="trow"><div class="t">${esc(r.title || r.id)}</div><button class="kebab" data-menu title="More">⋮</button></div>
+      <div class="trow"><div class="t">${esc(cleanTitle(r.title) || r.id)}</div><button class="kebab" data-menu title="More">⋮</button></div>
       ${ch ? `<div class="m">${chHTML}</div>` : ""}
       ${meta ? `<div class="m${r.live && !opts.meta ? " live-m" : r.upcoming && !opts.meta ? " up-m" : ""}">${esc(meta)}</div>` : ""}
       <div class="acts"><button class="primary" data-act="play">Play</button><button data-act="queue">Queue</button>${opts.extra || ""}</div>
@@ -1314,7 +1321,7 @@ function qRow(v, label, i) {
   const q = i != null;
   return `<div class="qrow${q ? " q" : ""}"${q ? ` data-qi="${i}"` : ""}>${q ? `<span class="qgrip" title="Drag to reorder">⠿</span>` : `<span class="qn">${label}</span>`}
     <div class="qt" style="background-image:url(https://i.ytimg.com/vi/${esc(v.id)}/mqdefault.jpg)"></div>
-    <div class="qx"><div>${esc(v.title || v.id)}</div>${v.author ? `<div class="muted">${esc(v.author)}</div>` : ""}</div>
+    <div class="qx"><div>${esc(cleanTitle(v.title) || v.id)}</div>${v.author ? `<div class="muted">${esc(v.author)}</div>` : ""}</div>
     ${q ? `<button class="qdel" data-qdel="${i}" title="Remove from queue">✕</button>` : ""}</div>`;
 }
 let qPending = null, qDragging = false;  // optimistic order while the TV rebuilds its queue
@@ -1695,7 +1702,7 @@ function videoMenu(id) {
   const item = (key, icon, label) => `<button data-m="${key}"><span class="i">${icon}</span><span>${label}</span></button>`;
   openSheet(`<div class="menu-head">
       <div class="mt3${lvl ? " gross" : ""}${lvl > 1 ? " stinky" : ""}" style="background-image:url(https://i.ytimg.com/vi/${esc(id)}/mqdefault.jpg)">${lvl ? pukeHTML(id, false, lvl) : ""}</div>
-      <div><div class="mh-t">${esc(v.title || id)}</div><div class="small muted">${esc(v.channel || "")}</div></div>
+      <div><div class="mh-t">${esc(cleanTitle(v.title) || id)}</div><div class="small muted">${esc(v.channel || "")}</div></div>
     </div>
     <div class="menu-list">
       ${item("play", "▶", "Play now")}
