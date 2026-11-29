@@ -5,6 +5,7 @@ Subs feed: each favorite's RSS feed (light and very stable), cached for a few mi
 """
 
 import asyncio
+import json
 import logging
 import re
 import time
@@ -174,10 +175,76 @@ async def live_now(http: aiohttp.ClientSession, cid: str, name: Optional[str] = 
         if v.get("live"):
             v.update(channel=v.get("channel") or name, channel_id=cid, short=False, ts=time.time())
             live.append(_enrich(v))
-            _live_state[v["id"]] = (time.time(), {"live": True, "upcoming": False, "start_ts": None,
-                                                  "watching": v.get("watching")})
+    if not live:  # second opinion: youtube.com/channel/<id>/live points straight at the current stream
+        v = await _live_via_url(http, cid, name)
+        if v:
+            live.append(v)
+    for v in live:
+        _live_state[v["id"]] = (time.time(), {"live": True, "upcoming": False, "start_ts": None,
+                                              "watching": v.get("watching")})
     _live_tab[cid] = (time.time(), live)
     return live
+
+
+async def _live_via_url(http: aiohttp.ClientSession, cid: str, name: Optional[str], report: Optional[dict] = None) -> Optional[dict]:
+    """Ask YouTube where /channel/<id>/live goes. If it's a video and the player says it's live, that's the stream."""
+    timeout = aiohttp.ClientTimeout(total=8)
+    try:
+        async with http.post(RESOLVE_URL, json={"context": _CTX, "url": f"https://www.youtube.com/channel/{cid}/live"},
+                             timeout=timeout) as r:
+            res = await r.json() if r.status == 200 else {}
+    except Exception as e:
+        if report is not None:
+            report["resolve_error"] = str(e)
+        return None
+    vid = next((w.get("videoId") for w in _walk(res, "watchEndpoint") if w.get("videoId")), None)
+    if report is not None:
+        report["resolved_video"] = vid
+    if not vid:
+        return None
+    try:
+        async with http.post(PLAYER_URL, json={"context": _CTX, "videoId": vid}, timeout=timeout) as r:
+            d = await r.json() if r.status == 200 else {}
+    except Exception as e:
+        if report is not None:
+            report["player_error"] = str(e)
+        return None
+    vd = d.get("videoDetails") or {}
+    lbd = ((d.get("microformat") or {}).get("playerMicroformatRenderer") or {}).get("liveBroadcastDetails") or {}
+    is_live = bool(vd.get("isLive") or lbd.get("isLiveNow"))
+    if report is not None:
+        report["player"] = {"title": vd.get("title"), "isLive": vd.get("isLive"), "isLiveNow": lbd.get("isLiveNow"),
+                            "isUpcoming": vd.get("isUpcoming"), "status": (d.get("playabilityStatus") or {}).get("status")}
+    if not is_live:
+        return None
+    return _enrich({"id": vid, "channel_id": cid, "title": vd.get("title") or vid, "channel": vd.get("author") or name,
+                    "duration": None, "views": None, "published": None, "live": True, "upcoming": False,
+                    "watching": None, "short": False, "ts": time.time(), "thumb": f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg"})
+
+
+async def debug_live(http: aiohttp.ClientSession, cid: str) -> dict:
+    """What YouTube actually returns for a channel's Live tab, for troubleshooting (GET /api/debug/live)."""
+    rep: dict[str, Any] = {"channel_id": cid}
+    try:
+        data = await _post(http, {"browseId": cid, "params": STREAMS_TAB})
+        counts = {k: sum(1 for _ in _walk(data, k)) for k in
+                  ("videoRenderer", "lockupViewModel", "richItemRenderer", "gridVideoRenderer", "reelItemRenderer")}
+        tabs = [_text(t.get("title")) or t.get("title") for t in _walk(data, "tabRenderer")]
+        sel = [_text(t.get("title")) or t.get("title") for t in _walk(data, "tabRenderer") if t.get("selected")]
+        parsed = _parse(data)[0]
+        rep["live_tab"] = {"renderers": counts, "tabs": tabs, "selected_tab": sel,
+                           "videos": [{"id": v["id"], "title": v["title"], "live": v.get("live"),
+                                       "upcoming": v.get("upcoming"), "duration": v.get("duration"),
+                                       "views": v.get("views"), "watching": v.get("watching")} for v in parsed[:12]]}
+        lv = next(_walk(data, "lockupViewModel"), None)
+        if lv is not None:  # one raw card, trimmed, so the format can be checked
+            rep["first_lockup_sample"] = json.dumps(lv)[:3000]
+    except Exception as e:
+        rep["live_tab_error"] = str(e)
+    url_rep: dict[str, Any] = {}
+    await _live_via_url(http, cid, None, url_rep)
+    rep["live_url"] = url_rep
+    return rep
 
 
 async def get_channel(http: aiohttp.ClientSession, cid: str, limit: int = 15, sort: str = "latest") -> dict:

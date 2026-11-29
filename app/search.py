@@ -197,10 +197,54 @@ def _parse(data: dict) -> tuple[list[dict], Optional[str]]:
             "short": short and not live,
             "thumb": f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
         })
+    results += _parse_lockups(data, seen)
     token = None
     for cmd in _walk(data, "continuationCommand"):
         token = cmd.get("token") or token
     return results, token
+
+
+def _content(node: Any) -> Optional[str]:
+    """Text in the newer view-model format: {"content": "..."}; falls back to the older formats."""
+    if isinstance(node, dict):
+        if isinstance(node.get("content"), str):
+            return node["content"]
+        return _text(node)
+    return node if isinstance(node, str) else None
+
+
+def _parse_lockups(data: dict, seen: set) -> list[dict]:
+    """YouTube is moving channel pages (Live tab first) to "lockupViewModel" cards. Same fields, new shape."""
+    out = []
+    for lv in _walk(data, "lockupViewModel"):
+        vid = lv.get("contentId")
+        ctype = str(lv.get("contentType", ""))
+        if not vid or vid in seen or (ctype and "VIDEO" not in ctype):
+            continue
+        seen.add(vid)
+        meta = ((lv.get("metadata") or {}).get("lockupMetadataViewModel")) or {}
+        title = _content(meta.get("title")) or vid
+        badges = [(str(b.get("text") or _content(b.get("text")) or ""), str(b.get("badgeStyle", "")))
+                  for b in _walk(lv.get("contentImage") or lv, "thumbnailBadgeViewModel")]
+        parts = [(_content(p.get("text")) or "") for p in _walk(meta, "metadataParts") for p in (p if isinstance(p, list) else [p])]
+        parts = [p for p in parts if p]
+        duration = next((t for t, _ in badges if re.fullmatch(r"\d+(:\d{2}){1,2}", t.strip())), None)
+        live = any(t.strip().upper() == "LIVE" or "LIVE" in st.upper() for t, st in badges) or \
+            any("watching" in p.lower() for p in parts)
+        upcoming = any("UPCOMING" in (t + st).upper() for t, st in badges) or \
+            any(p.lower().startswith(("scheduled", "premieres")) for p in parts)
+        views = next((p for p in parts if re.search(r"(views?|watching)$", p.lower())), None)
+        published = next((p for p in parts if "ago" in p.lower()), None)
+        url = str(next(_walk(lv, "url"), "") or "")
+        out.append({
+            "id": vid, "channel_id": None, "title": title,
+            "channel": next((p for p in parts if p not in (views, published)), None),
+            "duration": duration, "views": None if live else views, "published": published,
+            "live": live and not upcoming, "upcoming": upcoming, "start_ts": None,
+            "watching": views if live else None, "short": "/shorts/" in url,
+            "thumb": f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
+        })
+    return out
 
 
 async def _innertube(http: aiohttp.ClientSession, query: str, token: Optional[str], params: str = VIDEOS_ONLY):

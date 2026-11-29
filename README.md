@@ -85,6 +85,7 @@ After editing `env`: `systemctl restart yt-buddy`. Logs: `journalctl -u yt-buddy
 | GET | /api/search?q=…&time=hour\|day\|2days\|week\|month\|live&sort=newest\|views&length=short\|medium\|long&next=<token> | – |
 | GET | /api/channel/{UC…id}[?sort=popular] | – (latest ~15 videos, or the most viewed) |
 | GET | /api/resolve?url=@handle | – |
+| GET | /api/debug/live?channel=@handle | – (troubleshooting: what YouTube says about a channel's live streams) |
 | GET / POST | /api/favorites | `{"id": "UC…", "name": "…"}` |
 | DELETE | /api/favorites/{id} | – |
 | GET | /api/subs | – (saved channels + groups, in display order) |

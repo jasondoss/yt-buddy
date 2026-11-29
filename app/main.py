@@ -17,7 +17,7 @@ from typing import Optional
 
 from .lounge import LoungeManager
 from .search import search as yt_search
-from .channels import get_channel, resolve_channel, subs_feed, video_details
+from .channels import debug_live, get_channel, resolve_channel, subs_feed, video_details
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("pyytlounge").setLevel(logging.WARNING)
@@ -175,6 +175,15 @@ async def channel(cid: str, sort: str = "latest"):
     if data["favorite"]:  # keep saved name/avatar fresh
         mgr.favorites.add(cid, data["name"], data.get("avatar"))
     return data
+
+
+@app.get("/api/debug/live")
+async def debug_live_endpoint(channel: str):
+    """Troubleshooting: what YouTube says about a channel's live streams. ?channel=@handle or a UC… id."""
+    cid = await resolve_channel(mgr._http, channel)
+    if not cid:
+        raise HTTPException(404, "Couldn't find that channel")
+    return await debug_live(mgr._http, cid)
 
 
 @app.get("/api/resolve")
