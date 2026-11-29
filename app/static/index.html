@@ -359,6 +359,13 @@
   .eq i:nth-child(2) { animation-delay: -.3s; } .eq i:nth-child(3) { animation-delay: -.6s; }
   @keyframes eq { 0%, 100% { height: 25%; } 50% { height: 100%; } }
   .live-chip b { background: #e3262f; color: #fff; border-radius: 99px; padding: 0 6px; margin-left: 2px; font-size: 11px; }
+  /* saved channel that's live right now: red ring + LIVE tag, like YouTube */
+  .fav { position: relative; }
+  .favs { padding-top: 6px; }
+  .fav.live .av { box-shadow: 0 0 0 2.5px #e3262f, 0 0 0 4.5px var(--card); animation: livering 2s ease-in-out infinite; }
+  @keyframes livering { 50% { box-shadow: 0 0 0 2.5px #e3262f, 0 0 0 4.5px var(--card), 0 0 14px 4px rgba(227,38,47,.45); } }
+  .av-live { position: absolute; left: 50%; top: 44px; transform: translateX(-50%); background: #e3262f; color: #fff;
+    font-size: 9px; font-weight: 800; letter-spacing: .05em; padding: 1px 5px; border-radius: 4px; border: 2px solid var(--card); }
   .x { flex: 0 0 auto !important; width: 34px; color: var(--dim); }
 </style>
 </head>
@@ -1040,10 +1047,12 @@ const subsCall = async (path, body) => { try { setSubs(await api(path, body)); r
 function avatarHTML(c) {
   return c.avatar ? `style="background-image:url(${esc(c.avatar)})"></div>` : `>${esc((c.name || "?").trim()[0] || "?").toUpperCase()}</div>`;
 }
+var liveChannels = new Set();
 function tileHTML(c) {
+  const live = liveChannels.has(c.id) ? " live" : "";
   return organizing
     ? `<div class="fav org" draggable="true" data-org="${esc(c.id)}"><div class="av" ${avatarHTML(c)}<div>${esc(c.name)}</div></div>`
-    : `<div class="fav ch-link" data-cid="${esc(c.id)}" data-cname="${esc(c.name)}"><div class="av" ${avatarHTML(c)}<div>${esc(c.name)}</div></div>`;
+    : `<div class="fav ch-link${live}" data-cid="${esc(c.id)}" data-cname="${esc(c.name)}" title="${live ? "Live now" : ""}"><div class="av" ${avatarHTML(c)}${live ? '<span class="av-live">LIVE</span>' : ""}<div>${esc(c.name)}</div></div>`;
 }
 function drawFavs() {
   secs = groups.map(g => ({ name: g, items: favs.filter(c => c.group === g) }));
@@ -1222,7 +1231,11 @@ function drawFeed() {
 async function loadFeed(force = false) {
   if (feedCache && !force && Date.now() - feedCache.at < 5 * 60e3) { drawFeedGroups(); return drawFeed(); }
   $("feedStatus").textContent = "Loading…"; $("feedStatus").classList.remove("hidden");
-  try { feedCache = { ...(await api("/api/feed" + (force ? "?refresh=true" : ""))), at: Date.now() }; drawFeedGroups(); drawFeed(); }
+  try {
+    feedCache = { ...(await api("/api/feed" + (force ? "?refresh=true" : ""))), at: Date.now() };
+    liveChannels = new Set(feedCache.live_channels || []);
+    drawFavs(); drawFeedGroups(); drawFeed();
+  }
   catch (e) { $("feedStatus").textContent = e.message; }
 }
 $("feedRefresh").onclick = () => loadFeed(true);

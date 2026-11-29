@@ -24,6 +24,7 @@ NEXT_URL = "https://www.youtube.com/youtubei/v1/next?prettyPrint=false"
 RESOLVE_URL = "https://www.youtube.com/youtubei/v1/navigation/resolve_url?prettyPrint=false"
 RSS_URL = "https://www.youtube.com/feeds/videos.xml?channel_id={}"
 VIDEOS_TAB = "EgZ2aWRlb3PyBgQKAjoA"  # protobuf for the channel's "Videos" tab
+STREAMS_TAB = "EgdzdHJlYW1z8gYECgJ6AA=="  # the channel's "Live" tab (streams: live now, upcoming, past)
 VIDEOS_POPULAR_OLD = "EgZ2aWRlb3MYASAAMAE%3D"  # older "Videos, sort=popular" params (fallback)
 CID_RE = re.compile(r"^UC[A-Za-z0-9_-]{22}$")
 NS = {"a": "http://www.w3.org/2005/Atom", "yt": "http://www.youtube.com/xml/schemas/2015",
@@ -150,10 +151,47 @@ def _ytdlp_channel(cid: str, n: int) -> dict:
             "avatar": None, "videos": no_shorts(videos), "source": "yt-dlp"}
 
 
+# channel id -> (when checked, [videos live right now]). Streams that have run for years never show up in
+# the RSS feed or on the Videos page, only on the channel's Live tab, so it gets its own (short-lived) check.
+_live_tab: dict[str, tuple[float, list[dict]]] = {}
+_LIVE_TAB_TTL = 240
+
+
+async def live_now(http: aiohttp.ClientSession, cid: str, name: Optional[str] = None, force: bool = False) -> list[dict]:
+    hit = _live_tab.get(cid)
+    if hit and not force and time.time() - hit[0] < _LIVE_TAB_TTL:
+        return hit[1]
+    try:
+        data = await _post(http, {"browseId": cid, "params": STREAMS_TAB})
+    except Exception as e:
+        log.debug("Live tab for %s failed: %s", cid, e)
+        return hit[1] if hit else []
+    if not name:
+        meta = next(_walk(data, "channelMetadataRenderer"), {}) or {}
+        name = meta.get("title")
+    live = []
+    for v in _parse(data)[0]:
+        if v.get("live"):
+            v.update(channel=v.get("channel") or name, channel_id=cid, short=False, ts=time.time())
+            live.append(_enrich(v))
+            _live_state[v["id"]] = (time.time(), {"live": True, "upcoming": False, "start_ts": None,
+                                                  "watching": v.get("watching")})
+    _live_tab[cid] = (time.time(), live)
+    return live
+
+
 async def get_channel(http: aiohttp.ClientSession, cid: str, limit: int = 15, sort: str = "latest") -> dict:
-    """sort: "latest" or "popular" (most viewed of all time)."""
+    """sort: "latest" or "popular" (most viewed of all time). Anything live right now is put on top."""
     if not CID_RE.match(cid):
         raise ValueError("That doesn't look like a channel ID")
+    data, live = await asyncio.gather(_get_channel(http, cid, limit, sort), live_now(http, cid))
+    if live and sort != "popular":
+        data["videos"] = live + [v for v in data["videos"] if v["id"] not in {x["id"] for x in live}]
+    data["live"] = bool(live)
+    return data
+
+
+async def _get_channel(http: aiohttp.ClientSession, cid: str, limit: int, sort: str) -> dict:
     if sort == "popular":
         return await _popular(http, cid, max(limit, 30))
     errors = []
@@ -183,7 +221,7 @@ async def _popular(http: aiohttp.ClientSession, cid: str, limit: int) -> dict:
             return data
     except Exception as e:
         log.warning("Popular for %s failed (%s); sorting the latest by views instead", cid, e)
-    data = await get_channel(http, cid, limit=50)
+    data = await _get_channel(http, cid, 50, "latest")
     data["videos"].sort(key=lambda v: v.get("views_n") or 0, reverse=True)
     data["videos"] = data["videos"][:limit]
     data["sort"] = "popular-recent"  # best we could do: the most viewed of the recent uploads
@@ -297,8 +335,16 @@ async def subs_feed(http: aiohttp.ClientSession, favorites: list[dict], per_chan
             log.warning("Feed: %s failed (%s)", c.get("name"), e)
             return None
 
-    lists = await asyncio.gather(*(one(c) for c in favorites))
+    gate0 = asyncio.Semaphore(6)
+
+    async def live_of(c: dict):
+        async with gate0:
+            return await live_now(http, c["id"], c.get("name"), force)
+
+    lists, lives = await asyncio.gather(asyncio.gather(*(one(c) for c in favorites)),
+                                        asyncio.gather(*(live_of(c) for c in favorites)))
     failed = [c.get("name") for c, l in zip(favorites, lists) if l is None]
+    live_channels = [c["id"] for c, l in zip(favorites, lives) if l]
 
     # lengths: one Videos-page lookup per channel that has a video we haven't measured yet
     now = time.time()
@@ -338,6 +384,15 @@ async def subs_feed(http: aiohttp.ClientSession, favorites: list[dict], per_chan
                 v.update(_live_state[v["id"]][1])
             _enrich(v)  # recheck: a known length of 60s or less means it's a Short
             videos.append(v)
+    seen = {v["id"] for v in videos}
+    for l in lives:  # long-running streams that the RSS feed doesn't list
+        for v in l:
+            if v["id"] in seen:
+                for x in videos:
+                    if x["id"] == v["id"]:
+                        x.update(live=True, upcoming=False, watching=v.get("watching"))
+            else:
+                videos.append(dict(v)); seen.add(v["id"])
     videos = no_shorts(videos)
     # live right now first, then coming up soonest, then everything else newest first
     videos.sort(key=lambda v: v.get("ts") or 0, reverse=True)
@@ -346,7 +401,7 @@ async def subs_feed(http: aiohttp.ClientSession, favorites: list[dict], per_chan
         if v.get("ts") and not v.get("upcoming"):
             v["published"] = _ago(v["ts"])
             v["age_s"] = int(time.time() - v["ts"])
-    return {"videos": videos[:limit], "failed": failed}
+    return {"videos": videos[:limit], "failed": failed, "live_channels": live_channels}
 
 
 # ---------- one video's details (for "now playing") ----------
