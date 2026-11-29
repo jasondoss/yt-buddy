@@ -336,6 +336,29 @@
   .card-btns { display: flex; gap: 6px; }
   #chCount { white-space: nowrap; display: none; }
   #chCard.shut #chCount { display: inline; }
+  /* tap feedback */
+  .res { border-radius: 10px; transition: background .3s; }
+  .res.tapped { animation: tapflash .9s ease-out; }
+  @keyframes tapflash { 0% { background: rgba(255, 59, 59, .28); box-shadow: inset 3px 0 0 var(--accent); } 100% { background: transparent; box-shadow: inset 3px 0 0 transparent; } }
+  .res.tap-fail { animation: tapfail .5s ease-in-out; }
+  @keyframes tapfail { 25% { transform: translateX(-6px); } 50% { transform: translateX(5px); } 75% { transform: translateX(-3px); } }
+  .acts button.busy { pointer-events: none; }
+  .acts button.done { background: #1f7a4a !important; border-color: #1f7a4a !important; color: #fff; animation: pop .35s cubic-bezier(.3,1.6,.5,1); }
+  @keyframes pop { 0% { transform: scale(.85); } 100% { transform: scale(1); } }
+  .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid rgba(255,255,255,.35); border-top-color: #fff;
+    border-radius: 50%; animation: spin .7s linear infinite; vertical-align: -2px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .bump { animation: bump .45s cubic-bezier(.3,1.7,.5,1); }
+  @keyframes bump { 40% { transform: scale(1.12); } 100% { transform: scale(1); } }
+  /* now playing badge in lists */
+  .res.is-playing .th { box-shadow: 0 0 0 2px #3d8bff; }
+  .np-badge { position: absolute; left: 5px; bottom: 5px; z-index: 2; display: inline-flex; align-items: center; gap: 5px;
+    background: rgba(13, 30, 58, .92); color: #9cc9ff; font-size: 9.5px; font-weight: 800; letter-spacing: .05em; padding: 3px 6px; border-radius: 5px; }
+  .eq { display: inline-flex; align-items: flex-end; gap: 1.5px; height: 9px; }
+  .eq i { width: 2.5px; background: #6fb0ff; border-radius: 1px; animation: eq .9s ease-in-out infinite; }
+  .eq i:nth-child(2) { animation-delay: -.3s; } .eq i:nth-child(3) { animation-delay: -.6s; }
+  @keyframes eq { 0%, 100% { height: 25%; } 50% { height: 100%; } }
+  .live-chip b { background: #e3262f; color: #fff; border-radius: 99px; padding: 0 6px; margin-left: 2px; font-size: 11px; }
   .x { flex: 0 0 auto !important; width: 34px; color: var(--dim); }
 </style>
 </head>
@@ -662,6 +685,7 @@ function render() {
   }
   drawUpNext();
   syncIcon();
+  markPlaying(S && markedState !== S.state && (markedState = S.state, true));
   $("playIcon").innerHTML = $("miniIcon").innerHTML = S.state === "playing" ? PAUSE : PLAY;
   const showMini = S.paired && has && tab !== "player" && !wide.matches;
   $("mini").classList.toggle("hidden", !showMini);
@@ -850,12 +874,75 @@ function resultHTML(r, opts = {}) {
     </div></div>`;
 }
 
-async function sendId(id, queue) {
+/** Send a video to the TV, with feedback you can see (and feel): row flash, button spinner → ✓, thumbnail flies to the player. */
+async function sendId(id, queue, row = null, btn = null) {
+  row = row || document.querySelector(`.res[data-id="${CSS.escape(id)}"]`);
+  if (!btn && row) btn = row.querySelector(`[data-act="${queue ? "queue" : "play"}"]`);
+  const label = btn?.textContent;
+  if (btn) { btn.classList.add("busy"); btn.innerHTML = '<span class="spinner"></span>'; }
+  if (row) { row.classList.remove("tapped", "tap-fail"); void row.offsetWidth; row.classList.add("tapped"); }
+  try { navigator.vibrate?.(15); } catch {}
+  let ok = false;
   try {
     await api("/api/video", { url: id, queue });
+    ok = true;
+    if (btn) { btn.classList.remove("busy"); btn.classList.add("done"); btn.textContent = queue ? "✓ Queued" : "✓ Playing"; }
+    flyToPlayer(row, queue);
     toast(queue ? "Added to queue" : "Playing on the TV");
     setTimeout(poll, 800);
-  } catch (e) { toast(e.message); }
+  } catch (e) {
+    toast(e.message);
+    if (row) row.classList.add("tap-fail");
+    if (btn) { btn.classList.remove("busy"); btn.textContent = "✕ Failed"; }
+  }
+  setTimeout(() => {
+    if (btn) { btn.classList.remove("busy", "done"); btn.textContent = label; }
+    if (row) row.classList.remove("tapped", "tap-fail");
+  }, ok ? 1600 : 2200);
+}
+
+/** The thumbnail shrinks and flies into the player (or the Playing tab), like dropping it in a cart. */
+function flyToPlayer(row, queue) {
+  const src = row?.querySelector(".th");
+  if (!src || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const vis = el => el && el.offsetParent !== null && el.getBoundingClientRect().width > 0;
+  const target = [wide.matches ? $("thumb") : null, queue ? $("upCard") : null, $("miniThumb"),
+    document.querySelector('#remoteView > .tabs [data-tab="player"]')].find(vis);
+  if (!target) return;
+  const a = src.getBoundingClientRect(), b = target.getBoundingClientRect();
+  const ghost = src.cloneNode(true);
+  ghost.querySelectorAll(".puke, .live-pill, .up-pill, .dur, .np-badge").forEach(e => e.remove());
+  Object.assign(ghost.style, { position: "fixed", left: a.left + "px", top: a.top + "px", width: a.width + "px", height: a.height + "px",
+    margin: 0, zIndex: 90, pointerEvents: "none", borderRadius: "8px", boxShadow: "0 10px 30px rgba(0,0,0,.6)" });
+  ghost.className = "th fly-ghost";
+  document.body.appendChild(ghost);
+  const scale = Math.max(.12, Math.min(b.width / a.width, b.height / a.height, .5));
+  const dx = b.left + b.width / 2 - (a.left + a.width / 2), dy = b.top + b.height / 2 - (a.top + a.height / 2);
+  ghost.animate([
+    { transform: "translate(0,0) scale(1) rotate(0)", opacity: 1 },
+    { transform: `translate(${dx * .45}px, ${dy * .45 - 60}px) scale(${(1 + scale) / 2}) rotate(-6deg)`, opacity: 1, offset: .45 },
+    { transform: `translate(${dx}px, ${dy}px) scale(${scale}) rotate(0)`, opacity: .2 },
+  ], { duration: 650, easing: "cubic-bezier(.5,0,.3,1)" }).onfinish = () => {
+    ghost.remove();
+    target.classList.remove("bump"); void target.offsetWidth; target.classList.add("bump");
+    setTimeout(() => target.classList.remove("bump"), 500);
+  };
+}
+
+/** Whatever is on the TV right now gets a little dancing-bars badge wherever it shows up in a list. */
+var markedId = null, markedState = null;
+function markPlaying(force = false) {
+  const id = S?.connected ? S.video_id : null;
+  // nothing to do unless the video/state changed or a list was redrawn with an unmarked copy of it
+  if (id === markedId && !force && !(id && document.querySelector(`.res[data-id="${CSS.escape(id)}"]:not(.is-playing)`))) return;
+  markedId = id;
+  document.querySelectorAll(".res.is-playing").forEach(r => { r.classList.remove("is-playing"); r.querySelector(".np-badge")?.remove(); });
+  if (!id) return;
+  document.querySelectorAll(`.res[data-id="${CSS.escape(id)}"]`).forEach(r => {
+    r.classList.add("is-playing");
+    r.querySelector(".th")?.insertAdjacentHTML("beforeend",
+      `<span class="np-badge"><span class="eq"><i></i><i></i><i></i></span>${S.state === "paused" ? "PAUSED" : "NOW PLAYING"}</span>`);
+  });
 }
 
 document.addEventListener("click", ev => {
@@ -866,8 +953,8 @@ document.addEventListener("click", ev => {
   if (ev.target.closest("[data-ldel]")) { removeLater(row.dataset.id); return; }
   if (ev.target.closest("[data-hist]")) { removeHist(ev.target.closest("[data-hist]").dataset.hist); return; }
   const act = ev.target.closest("[data-act]");
-  if (act) sendId(row.dataset.id, act.dataset.act === "queue");
-  else if (ev.target.closest(".th")) sendId(row.dataset.id, false);
+  if (act) sendId(row.dataset.id, act.dataset.act === "queue", row, act);
+  else if (ev.target.closest(".th")) sendId(row.dataset.id, false, row);
 });
 
 let shown = [];  // every result loaded for the current search
@@ -897,6 +984,7 @@ async function doSearch(q, more = false, emptyStreak = 0) {
     shown.push(...res.results.filter(r => !seen.has(r.id)));
     sortShown();
     $("results").innerHTML = shown.map(resultHTML).join("");
+    markPlaying(true);
     nextTok = res.next;
     loading = false;
     // filters trimmed this whole page away? quietly fetch a few more pages
@@ -1094,10 +1182,18 @@ async function toggleFav(id, name, avatar) {
 
 // ---------- Subs feed, filterable by group ----------
 let feedCache = null;
+let feedLive = false;
+try { feedLive = localStorage.getItem("ytr-feedLive") === "1"; } catch {}
 function drawFeedGroups() {
   const used = groups.filter(g => favs.some(c => c.group === g));
-  $("feedGroups").innerHTML = used.length ? [["", "All"], ...used.map(g => [g, g])].map(([v, label]) =>
-    `<button class="chip${feedGroup === v ? " on" : ""}" type="button" data-fg="${esc(v)}">${esc(label)}</button>`).join("") : "";
+  const nLive = (feedCache?.videos || []).filter(v => v.live).length;
+  $("feedGroups").innerHTML = (favs.length ? `<button class="chip live-chip${feedLive ? " on" : ""}" type="button" id="feedLiveChip">🔴 Live${nLive ? ` <b>${nLive}</b>` : ""}</button>` : "") +
+    (used.length ? [["", "All"], ...used.map(g => [g, g])].map(([v, label]) =>
+    `<button class="chip${feedGroup === v ? " on" : ""}" type="button" data-fg="${esc(v)}">${esc(label)}</button>`).join("") : "");
+  if ($("feedLiveChip")) $("feedLiveChip").onclick = () => {
+    feedLive = !feedLive; try { localStorage.setItem("ytr-feedLive", feedLive ? "1" : "0"); } catch {}
+    drawFeedGroups(); drawFeed();
+  };
   $("feedGroups").querySelectorAll("[data-fg]").forEach(b => b.onclick = () => {
     feedGroup = b.dataset.fg; try { localStorage.setItem("ytr-feedGroup", feedGroup); } catch {}
     drawFeedGroups(); drawFeed();
@@ -1106,18 +1202,20 @@ function drawFeedGroups() {
 function drawFeed() {
   if (!feedCache) return;
   const inGroup = feedGroup ? new Set(favs.filter(c => c.group === feedGroup).map(c => c.id)) : null;
-  const vids = inGroup ? feedCache.videos.filter(v => inGroup.has(v.channel_id)) : feedCache.videos;
+  let vids = inGroup ? feedCache.videos.filter(v => inGroup.has(v.channel_id)) : feedCache.videos;
+  if (feedLive) vids = vids.filter(v => v.live);
   $("feed").innerHTML = vids.map(v => resultHTML(v)).join("");
+  markPlaying(true);
   let msg = "";
   if (!favs.length) msg = "Save some channels and their newest videos land here.";
-  else if (!vids.length) msg = feedGroup ? `Nothing new in ${feedGroup}.` : "Nothing new.";
+  else if (!vids.length) msg = feedLive ? `Nobody's live${feedGroup ? ` in ${feedGroup}` : ""} right now. 🦗` : feedGroup ? `Nothing new in ${feedGroup}.` : "Nothing new.";
   if (feedCache.failed?.length) msg += (msg ? " " : "") + `Couldn't reach: ${feedCache.failed.join(", ")}`;
   $("feedStatus").textContent = msg; $("feedStatus").classList.toggle("hidden", !msg);
 }
 async function loadFeed(force = false) {
-  if (feedCache && !force && Date.now() - feedCache.at < 5 * 60e3) return drawFeed();
+  if (feedCache && !force && Date.now() - feedCache.at < 5 * 60e3) { drawFeedGroups(); return drawFeed(); }
   $("feedStatus").textContent = "Loading…"; $("feedStatus").classList.remove("hidden");
-  try { feedCache = { ...(await api("/api/feed" + (force ? "?refresh=true" : ""))), at: Date.now() }; drawFeed(); }
+  try { feedCache = { ...(await api("/api/feed" + (force ? "?refresh=true" : ""))), at: Date.now() }; drawFeedGroups(); drawFeed(); }
   catch (e) { $("feedStatus").textContent = e.message; }
 }
 $("feedRefresh").onclick = () => loadFeed(true);
