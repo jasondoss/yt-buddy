@@ -261,3 +261,17 @@ class Dislikes(JsonStore):
         self.info.data.pop(vid, None)
         self.info.save()
         self.save()
+
+
+class State(JsonStore):
+    """Small odds and ends: {"subs_seen_at": when you last looked at Subs}."""
+
+    def __init__(self, data_dir: Path):
+        super().__init__(data_dir / "state.json", {})
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self.data.get(key, default)
+
+    def set(self, key: str, value: Any) -> None:
+        self.data[key] = value
+        self.save()

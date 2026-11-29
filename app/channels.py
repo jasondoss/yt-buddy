@@ -173,7 +173,7 @@ async def live_now(http: aiohttp.ClientSession, cid: str, name: Optional[str] = 
     live = []
     for v in _parse(data)[0]:
         if v.get("live"):
-            v.update(channel=v.get("channel") or name, channel_id=cid, short=False, ts=time.time())
+            v.update(channel=v.get("channel") or name, channel_id=cid, short=False, ts=time.time(), live_tab=True)
             live.append(_enrich(v))
     if not live:  # second opinion: youtube.com/channel/<id>/live points straight at the current stream
         v = await _live_via_url(http, cid, name)
@@ -217,7 +217,7 @@ async def _live_via_url(http: aiohttp.ClientSession, cid: str, name: Optional[st
                             "isUpcoming": vd.get("isUpcoming"), "status": (d.get("playabilityStatus") or {}).get("status")}
     if not is_live:
         return None
-    return _enrich({"id": vid, "channel_id": cid, "title": vd.get("title") or vid, "channel": vd.get("author") or name,
+    return _enrich({"id": vid, "channel_id": cid, "live_tab": True, "title": vd.get("title") or vid, "channel": vd.get("author") or name,
                     "duration": None, "views": None, "published": None, "live": True, "upcoming": False,
                     "watching": None, "short": False, "ts": time.time(), "thumb": f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg"})
 

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import time
 import logging
 import os
 import re
@@ -169,14 +170,20 @@ async def video(b: VideoBody):
 
 
 @app.get("/api/search")
-async def search(q: str = "", next: Optional[str] = None, time: str = "", sort: str = "", length: str = ""):
+async def search(q: str = "", next: Optional[str] = None, time: str = "", sort: str = "", length: str = "",
+                 live: str = ""):
+    """live: "only" (just streams that are live now) or "hide" (no live or upcoming streams)."""
     q = q.strip()
     if not q and not next:
         raise HTTPException(400, "Type something to search for")
+    if live == "only":
+        time = "live"
     try:
         res = await yt_search(mgr._http, q, next, time=time, sort=sort, length=length)
     except Exception as e:
         raise HTTPException(502, f"Search failed: {e}")
+    if live == "hide":
+        res["results"] = [r for r in res["results"] if not r.get("live") and not r.get("upcoming")]
     remember(res["results"])
     return res
 
@@ -307,7 +314,40 @@ async def move_channel(b: MoveBody):
 async def feed(refresh: bool = False):
     res = await subs_feed(mgr._http, mgr.favorites.data, force=refresh)
     remember(res["videos"])
+    res["seen_at"] = mgr.state.get("subs_seen_at")
     return res
+
+
+def _is_new(v: dict, since: float) -> bool:
+    # real uploads only: a stream found on a channel's Live tab has no upload time of its own
+    return not v.get("live_tab") and (v.get("ts") or 0) > since
+
+
+@app.get("/api/feed/unseen")
+async def feed_unseen():
+    """How many uploads from saved channels arrived since you last looked at Subs (for the 🔔)."""
+    since = mgr.state.get("subs_seen_at")
+    if since is None:  # first time: start counting from now
+        since = time.time()
+        mgr.state.set("subs_seen_at", since)
+    if not mgr.favorites.data:
+        return {"count": 0, "seen_at": since}
+    try:
+        res = await subs_feed(mgr._http, mgr.favorites.data)
+    except Exception:
+        return {"count": 0, "seen_at": since}
+    new = [v for v in res["videos"] if _is_new(v, since)]
+    return {"count": len(new), "seen_at": since, "channels": sorted({v.get("channel") or "" for v in new})[:5]}
+
+
+class SeenBody(BaseModel):
+    at: Optional[float] = None
+
+
+@app.post("/api/feed/seen")
+async def feed_seen(b: Optional[SeenBody] = None):
+    mgr.state.set("subs_seen_at", (b.at if b and b.at else None) or time.time())
+    return {"count": 0, "seen_at": mgr.state.get("subs_seen_at")}
 
 
 # ---------- save for later ----------

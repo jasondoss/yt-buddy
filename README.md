@@ -57,7 +57,7 @@ it was on.
 |---|---|
 | `/opt/yt-buddy-src` | this repo (git checkout the app runs from) |
 | `/opt/yt-buddy/venv` | Python packages |
-| `/opt/yt-buddy/data` | pairing, saved channels, groups, history, later, dislikes (`auth.json`, `favorites.json`, `groups.json`, `history.json`, `later.json`, `dislikes.json`, `dislikes_info.json`) |
+| `/opt/yt-buddy/data` | pairing, saved channels, groups, history, later, dislikes (`auth.json`, `favorites.json`, `groups.json`, `history.json`, `later.json`, `dislikes.json`, `dislikes_info.json`, `state.json`) |
 | `/opt/yt-buddy/env` | your settings: `YTBUDDY_PORT`, `YTBUDDY_NAME` (what the TV shows). Updates never overwrite it |
 | `/opt/yt-buddy/update` | updater request/status files |
 
@@ -82,7 +82,7 @@ After editing `env`: `systemctl restart yt-buddy`. Logs: `journalctl -u yt-buddy
 | POST | /api/queue/clear | – |
 | POST | /api/autoplay | `{"on": false}` |
 | POST | /api/dpad | `{"key": "UP\|DOWN\|LEFT\|RIGHT\|ENTER\|BACK"}` |
-| GET | /api/search?q=…&time=hour\|day\|2days\|week\|month\|live&sort=newest\|views&length=short\|medium\|long&next=<token> | – |
+| GET | /api/search?q=…&time=hour\|day\|2days\|week\|month&sort=newest\|views&length=short\|medium\|long&live=only\|hide&next=<token> | – |
 | GET | /api/channel/{UC…id}[?sort=popular] | – (latest ~15 videos, or the most viewed) |
 | GET | /api/resolve?url=@handle | – |
 | GET | /api/debug/live?channel=@handle | – (troubleshooting: what YouTube says about a channel's live streams) |
@@ -95,6 +95,8 @@ After editing `env`: `systemctl restart yt-buddy`. Logs: `journalctl -u yt-buddy
 | POST | /api/groups/order | `{"groups": ["Music", "Financial"]}` |
 | POST | /api/subs/move | `{"id": "UC…", "group": "Music", "index": 0}` (`""` = ungrouped, no index = end) |
 | GET | /api/feed[?refresh=true] | – (newest uploads from saved channels) |
+| GET | /api/feed/unseen | – (🔔 count of uploads since you last looked at Subs) |
+| POST | /api/feed/seen | – (mark Subs as seen) |
 | GET / POST | /api/later | `{"id": "<id or link>", "title": "…", "channel": "…"}` |
 | DELETE | /api/later/{id} | – |
 | POST | /api/later/clear-watched | – |

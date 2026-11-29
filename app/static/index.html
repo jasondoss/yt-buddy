@@ -375,6 +375,25 @@
   .wtag { position: absolute; left: 5px; top: 5px; z-index: 2; background: rgba(0,0,0,.8); color: #cfcfd6; font-size: 9.5px;
     font-weight: 800; letter-spacing: .05em; padding: 2px 6px; border-radius: 4px; }
   .th .dur { bottom: 8px; }
+  /* 🔔 new in Subs */
+  .bell { position: relative; font-size: 16px; }
+  .bell b { position: absolute; top: -4px; right: -4px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px;
+    background: var(--accent); color: #fff; font-size: 11px; font-weight: 800; line-height: 18px; border: 2px solid var(--bg); }
+  .bell.ring { animation: ring .9s ease-in-out; transform-origin: 50% 10%; }
+  @keyframes ring { 10%, 30%, 50%, 70% { transform: rotate(16deg); } 20%, 40%, 60% { transform: rotate(-16deg); } 80% { transform: rotate(6deg); } 100% { transform: none; } }
+  .tabs button { position: relative; white-space: nowrap; }
+  .tab-badge { position: absolute; top: 1px; right: 2px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px;
+    background: var(--accent); color: #fff; font-size: 10.5px; line-height: 17px; box-shadow: 0 0 0 2px var(--bg); }
+  .tab-badge.hidden { display: none; }
+  .new-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #3d8bff; margin-right: 6px; vertical-align: 2px;
+    box-shadow: 0 0 6px #3d8bff; }
+  .chip.live-chip.off { background: #26262b; border-color: #55555f; color: var(--text); text-decoration: none; }
+  @media (max-width: 560px) { .filters { display: grid; grid-template-columns: 1fr 1fr; } }
+  .qwrap { flex: 1; position: relative; display: flex; min-width: 0; }
+  .qwrap input { flex: 1; padding-right: 38px; }
+  .qclear { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 28px; height: 28px; padding: 0;
+    border-radius: 50%; border: none; background: #2c2c32; color: var(--dim); font-size: 13px; }
+  .qclear:hover { color: var(--text); background: #3a3a42; }
   .x { flex: 0 0 auto !important; width: 34px; color: var(--dim); }
 </style>
 </head>
@@ -385,6 +404,7 @@
     <div style="display:flex;gap:8px;align-items:center">
       <button id="updPill" class="updpill hidden" title="A newer YT Buddy is on GitHub">↑ Update</button>
       <div id="pill" class="pill"><span class="dot"></span><span id="pillText">…</span></div>
+      <button id="bell" class="gear bell hidden" title="New in Subs">🔔<b id="bellN" class="hidden"></b></button>
       <button id="gear" class="gear" title="Settings">⚙</button>
     </div>
   </header>
@@ -407,12 +427,12 @@
     <div class="tabs">
       <button data-tab="search" class="active">Search</button>
       <button data-tab="player">Playing</button>
-      <button data-tab="subs">Subs</button>
+      <button data-tab="subs">Subs<b class="tab-badge hidden" id="subsBadge"></b></button>
       <button data-tab="later">Later</button>
       <button data-tab="history">History</button>
     </div>
     <div id="sideTabs" class="tabs side-tabs">
-      <button data-side="subs" class="active">Subs</button>
+      <button data-side="subs" class="active">Subs<b class="tab-badge hidden" id="subsBadge2"></b></button>
       <button data-side="later">Later</button>
       <button data-side="history">History</button>
     </div>
@@ -420,7 +440,8 @@
     <div id="tab-search">
       <div class="card">
         <form id="sform" class="sbox" autocomplete="off">
-          <input id="q" type="text" placeholder="Search, or paste a YouTube link" enterkeyhint="search">
+          <span class="qwrap"><input id="q" type="text" placeholder="Search, or paste a YouTube link" enterkeyhint="search">
+            <button id="qClear" class="qclear hidden" type="button" title="Clear" aria-label="Clear">✕</button></span>
           <button class="primary" type="submit">Search</button>
         </form>
         <div class="filters">
@@ -428,7 +449,6 @@
             <option value="">Any time</option><option value="hour">Past hour</option>
             <option value="day">Past 24 hours</option><option value="2days">Past 2 days</option>
             <option value="week">This week</option><option value="month">This month</option>
-            <option value="live">🔴 Live now</option>
           </select>
           <select id="fSort" title="Sort by">
             <option value="">Relevance</option><option value="newest">Newest first</option><option value="views">Most viewed</option>
@@ -436,6 +456,9 @@
           <select id="fLen" title="Length">
             <option value="">Any length</option><option value="short">Under 4 min</option>
             <option value="medium">4–20 min</option><option value="long">Over 20 min</option>
+          </select>
+          <select id="fLive" title="Live streams">
+            <option value="">Live: show</option><option value="only">🔴 Only live</option><option value="hide">🙈 No live</option>
           </select>
         </div>
         <div id="chips" class="chips"></div>
@@ -875,7 +898,7 @@ function resultHTML(r, opts = {}) {
   return `<div class="res${opts.cls ? " " + opts.cls : ""}${seenCls}" data-id="${esc(r.id)}">
     <div class="th${r.live ? " is-live" : ""}${lvl ? " gross" : ""}${lvl > 1 ? " stinky" : ""}" style="background-image:url(${esc(thumb)})">${badge}${wtag}${wbar}${lvl ? pukeHTML(r.id, false, lvl) : ""}</div>
     <div class="info">
-      <div class="trow"><div class="t">${esc(cleanTitle(r.title) || r.id)}</div><button class="kebab" data-menu title="More">⋮</button></div>
+      <div class="trow"><div class="t">${opts.isNew ? '<span class="new-dot" title="New since you last looked"></span>' : ""}${esc(cleanTitle(r.title) || r.id)}</div><button class="kebab" data-menu title="More">⋮</button></div>
       ${ch ? `<div class="m">${chHTML}</div>` : ""}
       ${meta ? `<div class="m${r.live && !opts.meta ? " live-m" : r.upcoming && !opts.meta ? " up-m" : ""}">${esc(meta)}</div>` : ""}
       <div class="acts"><button class="primary" data-act="play">Play</button><button data-act="queue">Queue</button>${opts.extra || ""}</div>
@@ -967,7 +990,7 @@ document.addEventListener("click", ev => {
 });
 
 let shown = [];  // every result loaded for the current search
-const F = () => ({ time: $("fTime").value, sort: $("fSort").value, length: $("fLen").value });
+const F = () => ({ time: $("fTime").value, sort: $("fSort").value, length: $("fLen").value, live: $("fLive").value });
 
 function sortShown() {
   const { sort } = F();
@@ -1038,7 +1061,8 @@ async function doSearch(q, more = false, emptyStreak = 0) {
 }
 
 // filters: remember choices, re-run the current search when they change
-["fTime", "fSort", "fLen"].forEach(id => {
+try { if (localStorage.getItem("ytr-fTime") === "live") { localStorage.setItem("ytr-fTime", ""); localStorage.setItem("ytr-fLive", "only"); } } catch {}
+["fTime", "fSort", "fLen", "fLive"].forEach(id => {
   const el = $(id);
   try { el.value = localStorage.getItem("ytr-" + id) || ""; } catch {}
   el.classList.toggle("set", !!el.value);
@@ -1049,6 +1073,12 @@ async function doSearch(q, more = false, emptyStreak = 0) {
   };
 });
 $("sform").addEventListener("submit", ev => { ev.preventDefault(); doSearch($("q").value); });
+// ✕ clears the box (and puts the cursor back in it)
+const syncClear = () => $("qClear").classList.toggle("hidden", !$("q").value);
+$("q").addEventListener("input", syncClear);
+$("qClear").onclick = () => { $("q").value = ""; syncClear(); $("q").focus(); };
+new MutationObserver(syncClear).observe($("q"), { attributes: true });
+setInterval(syncClear, 1000);  // catches values set from code (recent-search chips, pasted links)
 // pasting a link goes straight to it, no need to press Search
 $("q").addEventListener("paste", () => setTimeout(() => {
   const q = $("q").value.trim();
@@ -1065,6 +1095,7 @@ try { collapsed = new Set(JSON.parse(localStorage.getItem("ytr-collapsed") || "[
 const saveCollapsed = () => { try { localStorage.setItem("ytr-collapsed", JSON.stringify([...collapsed])); } catch {} };
 
 function setSubs(snap) {
+  if ($("bell")) $("bell").classList.toggle("hidden", !(snap.channels || []).length);
   groups = snap.groups || []; favs = snap.channels || [];
   favIds = new Set(favs.map(c => c.id));
   if (feedGroup && !groups.includes(feedGroup)) feedGroup = "";
@@ -1227,16 +1258,18 @@ async function toggleFav(id, name, avatar) {
 
 // ---------- Subs feed, filterable by group ----------
 let feedCache = null;
-let feedLive = false;
-try { feedLive = localStorage.getItem("ytr-feedLive") === "1"; } catch {}
+let feedLive = "";  // "" = show everything, "only" = just live streams, "hide" = no live/upcoming streams
+try { const v = localStorage.getItem("ytr-feedLive"); feedLive = v === "1" ? "only" : v === "only" || v === "hide" ? v : ""; } catch {}
+const LIVE_CHIP = { "": "🔴 Live", only: "🔴 Only live", hide: "🙈 No live" };
 function drawFeedGroups() {
   const used = groups.filter(g => favs.some(c => c.group === g));
   const nLive = (feedCache?.videos || []).filter(v => v.live).length;
-  $("feedGroups").innerHTML = (favs.length ? `<button class="chip live-chip${feedLive ? " on" : ""}" type="button" id="feedLiveChip">🔴 Live${nLive ? ` <b>${nLive}</b>` : ""}</button>` : "") +
+  $("feedGroups").innerHTML = (favs.length ? `<button class="chip live-chip${feedLive === "only" ? " on" : feedLive === "hide" ? " off" : ""}" type="button" id="feedLiveChip" title="Tap: all → only live → no live">${LIVE_CHIP[feedLive]}${nLive && feedLive !== "hide" ? ` <b>${nLive}</b>` : ""}</button>` : "") +
     (used.length ? [["", "All"], ...used.map(g => [g, g])].map(([v, label]) =>
     `<button class="chip${feedGroup === v ? " on" : ""}" type="button" data-fg="${esc(v)}">${esc(label)}</button>`).join("") : "");
   if ($("feedLiveChip")) $("feedLiveChip").onclick = () => {
-    feedLive = !feedLive; try { localStorage.setItem("ytr-feedLive", feedLive ? "1" : "0"); } catch {}
+    feedLive = { "": "only", only: "hide", hide: "" }[feedLive];
+    try { localStorage.setItem("ytr-feedLive", feedLive); } catch {}
     drawFeedGroups(); drawFeed();
   };
   $("feedGroups").querySelectorAll("[data-fg]").forEach(b => b.onclick = () => {
@@ -1248,15 +1281,44 @@ function drawFeed() {
   if (!feedCache) return;
   const inGroup = feedGroup ? new Set(favs.filter(c => c.group === feedGroup).map(c => c.id)) : null;
   let vids = inGroup ? feedCache.videos.filter(v => inGroup.has(v.channel_id)) : feedCache.videos;
-  if (feedLive) vids = vids.filter(v => v.live);
-  $("feed").innerHTML = vids.map(v => resultHTML(v)).join("");
+  if (feedLive === "only") vids = vids.filter(v => v.live);
+  if (feedLive === "hide") vids = vids.filter(v => !v.live && !v.upcoming);
+  const since = feedCache.seen_at;
+  $("feed").innerHTML = vids.map(v => resultHTML(v, { isNew: since && !v.live_tab && (v.ts || 0) > since })).join("");
   markPlaying(true);
   let msg = "";
   if (!favs.length) msg = "Save some channels and their newest videos land here.";
-  else if (!vids.length) msg = feedLive ? `Nobody's live${feedGroup ? ` in ${feedGroup}` : ""} right now. 🦗` : feedGroup ? `Nothing new in ${feedGroup}.` : "Nothing new.";
+  else if (!vids.length) msg = feedLive === "only" ? `Nobody's live${feedGroup ? ` in ${feedGroup}` : ""} right now. 🦗` : feedGroup ? `Nothing new in ${feedGroup}.` : "Nothing new.";
   if (feedCache.failed?.length) msg += (msg ? " " : "") + `Couldn't reach: ${feedCache.failed.join(", ")}`;
   $("feedStatus").textContent = msg; $("feedStatus").classList.toggle("hidden", !msg);
 }
+// ---------- 🔔 new uploads since you last looked at Subs ----------
+let unseen = 0;
+function setUnseen(n, who) {
+  const grew = n > unseen;
+  unseen = n;
+  $("bell").classList.toggle("hidden", !favs.length);
+  $("bellN").textContent = n > 99 ? "99+" : n; $("bellN").classList.toggle("hidden", !n);
+  ["subsBadge", "subsBadge2"].forEach(id => { $(id).textContent = n > 99 ? "99+" : n; $(id).classList.toggle("hidden", !n); });
+  $("bell").title = n ? `${n} new in Subs${who?.length ? ": " + who.join(", ") : ""}` : "Nothing new in Subs";
+  document.title = (n ? `(${n}) ` : "") + "YT Buddy";
+  if (grew) { $("bell").classList.remove("ring"); void $("bell").offsetWidth; $("bell").classList.add("ring"); }
+}
+async function checkUnseen() {
+  if (!favs.length) return setUnseen(0);
+  try { const r = await api("/api/feed/unseen"); setUnseen(r.count, r.channels); } catch {}
+}
+/** Subs is on screen with fresh results: everything in it counts as seen. */
+function subsViewed() {
+  const subsShown = !$("tab-subs").classList.contains("hidden") && !$("remoteView").classList.contains("hidden");
+  if (!subsShown || document.hidden) return;
+  api("/api/feed/seen", {}).then(() => setUnseen(0)).catch(() => {});
+}
+$("bell").onclick = () => { setTab("subs"); if (unseen) loadFeed(true); };
+setTimeout(checkUnseen, 1500);
+setInterval(checkUnseen, 5 * 60e3);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) checkUnseen(); });
+
 async function loadFeed(force = false) {
   if (feedCache && !force && Date.now() - feedCache.at < 5 * 60e3) { drawFeedGroups(); return drawFeed(); }
   $("feedStatus").textContent = "Loading…"; $("feedStatus").classList.remove("hidden");
@@ -1264,6 +1326,7 @@ async function loadFeed(force = false) {
     feedCache = { ...(await api("/api/feed" + (force ? "?refresh=true" : ""))), at: Date.now() };
     liveChannels = new Set(feedCache.live_channels || []);
     drawFavs(); drawFeedGroups(); drawFeed();
+    subsViewed();
   }
   catch (e) { $("feedStatus").textContent = e.message; }
 }
