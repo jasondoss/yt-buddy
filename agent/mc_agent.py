@@ -1,0 +1,697 @@
+"""YT Buddy agent: runs on the Windows media center so YT Buddy can drive it.
+
+It answers a handful of HTTP endpoints on your LAN:
+  - which screen is in front (YouTube, YouTube TV, a movie in VLC) and switching between them
+  - your movie folder(s), with posters, progress and "continue watching"
+  - VLC: play a movie fullscreen, pause, seek, volume, subtitles, audio track
+
+Every request needs the X-Agent-Key header from config.json (install.ps1 makes one for you).
+Run it:  pythonw mc_agent.py      (install.ps1 sets it to start at logon)
+"""
+
+from __future__ import annotations
+
+import ctypes
+import hmac
+import json
+import logging
+import os
+import random
+import re
+import secrets
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import urllib.request
+from base64 import b64encode
+from pathlib import Path
+from typing import Any, Optional
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+
+VERSION = 1  # bump when this file changes, so YT Buddy offers to push the new one
+
+HERE = Path(__file__).resolve().parent
+CONFIG_FILE = Path(os.environ.get("MC_AGENT_CONFIG", HERE / "config.json"))
+DATA_FILE = Path(os.environ.get("MC_AGENT_DATA", HERE / "watched.json"))
+LOG_FILE = HERE / "agent.log"
+IS_WIN = sys.platform == "win32"
+
+if sys.stdout is None or sys.stderr is None:  # pythonw has no console; uvicorn and logging expect one
+    sys.stdout = sys.stderr = open(os.devnull, "w")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
+                    handlers=[logging.FileHandler(LOG_FILE, encoding="utf-8"), logging.StreamHandler()])
+log = logging.getLogger("mc-agent")
+
+VIDEO_EXT = {".mkv", ".mp4", ".m4v", ".avi", ".mov", ".wmv", ".mpg", ".mpeg", ".ts", ".m2ts", ".webm", ".flv"}
+ART_NAMES = ("poster", "folder", "cover", "movie")
+ART_EXT = (".jpg", ".jpeg", ".png", ".webp")
+
+DEFAULTS: dict[str, Any] = {
+    "port": 8095,
+    "key": "",
+    "movie_folders": [r"D:\Movies"],
+    "vlc_path": "",              # blank = look in the usual Program Files spots
+    "vlc_http_port": 8096,       # VLC's own web interface, only on 127.0.0.1
+    "pause_movie_on_switch": True,
+    "screens": {
+        "youtube": {"label": "YouTube", "icon": "▶️", "exe": "chrome.exe", "title": "",
+                    "launch": ["chrome.exe", "--start-fullscreen", "https://www.youtube.com/tv"]},
+        "yttv": {"label": "YouTube TV", "icon": "📺", "exe": "msedge.exe", "title": "",
+                 "launch": ["msedge.exe", "--start-fullscreen", "https://tv.youtube.com"]},
+        "movies": {"label": "Movies", "icon": "🎬", "exe": "vlc.exe", "title": ""},
+    },
+}
+
+
+# ---------------------------------------------------------------- config + saved progress
+def _merge(base: dict, over: dict) -> dict:
+    out = dict(base)
+    for k, v in over.items():
+        out[k] = _merge(base[k], v) if isinstance(v, dict) and isinstance(base.get(k), dict) else v
+    return out
+
+
+def load_config() -> dict:
+    try:
+        raw = json.loads(CONFIG_FILE.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        raw = {}
+    cfg = _merge(DEFAULTS, raw)
+    if not cfg.get("key") or not cfg.get("vlc_http_password"):
+        cfg.setdefault("vlc_http_password", "")
+        cfg["key"] = cfg["key"] or secrets.token_urlsafe(18)
+        cfg["vlc_http_password"] = cfg["vlc_http_password"] or secrets.token_urlsafe(12)
+        save_config(cfg)
+    return cfg
+
+
+def save_config(cfg: dict) -> None:
+    tmp = CONFIG_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(CONFIG_FILE)
+
+
+CFG = load_config()
+_lock = threading.RLock()
+
+
+class Watched:
+    """Per-movie progress: {path: {"pos": s, "len": s, "last": ts, "done": bool, "plays": n}}."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        try:
+            self.data: dict[str, dict] = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            self.data = {}
+        self._dirty_at = 0.0
+
+    def note(self, key: str, pos: float, length: float, force: bool = False) -> None:
+        with _lock:
+            d = self.data.setdefault(key, {"pos": 0, "len": 0, "last": 0, "done": False, "plays": 0})
+            d.update(pos=round(pos), len=round(length) or d.get("len", 0), last=time.time())
+            if length and pos / length > 0.92:
+                d["done"] = True
+            if force or time.time() - self._dirty_at > 20:
+                self.save()
+
+    def started(self, key: str) -> None:
+        with _lock:
+            d = self.data.setdefault(key, {"pos": 0, "len": 0, "last": 0, "done": False, "plays": 0})
+            d["plays"] = d.get("plays", 0) + 1
+            d["last"] = time.time()
+            self.save()
+
+    def set_done(self, key: str, done: bool) -> None:
+        with _lock:
+            d = self.data.setdefault(key, {"pos": 0, "len": 0, "last": 0, "done": False, "plays": 0})
+            d["done"] = done
+            if not done:
+                d["pos"] = 0
+            self.save()
+
+    def save(self) -> None:
+        self._dirty_at = time.time()
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.data, indent=1), encoding="utf-8")
+        tmp.replace(self.path)
+
+
+WATCHED = Watched(DATA_FILE)
+
+
+# ---------------------------------------------------------------- windows (ctypes, no pywin32 needed)
+class Win:
+    """The few user32/kernel32 calls we need. On Linux (tests) everything is a no-op."""
+
+    def __init__(self):
+        if not IS_WIN:
+            return
+        from ctypes import wintypes as wt
+        self.wt = wt
+        self.u = ctypes.WinDLL("user32", use_last_error=True)
+        self.k = ctypes.WinDLL("kernel32", use_last_error=True)
+        self.EnumProc = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+        self.u.EnumWindows.argtypes = [self.EnumProc, wt.LPARAM]
+        self.u.GetWindowTextW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
+        self.u.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
+        self.u.GetWindowThreadProcessId.restype = wt.DWORD
+        self.u.GetForegroundWindow.restype = wt.HWND
+        self.u.GetWindow.restype = wt.HWND
+        self.u.GetWindow.argtypes = [wt.HWND, ctypes.c_uint]
+        self.k.OpenProcess.restype = wt.HANDLE
+        self.k.QueryFullProcessImageNameW.argtypes = [wt.HANDLE, wt.DWORD, wt.LPWSTR, ctypes.POINTER(wt.DWORD)]
+
+    def _exe(self, hwnd) -> str:
+        pid = self.wt.DWORD()
+        self.u.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        h = self.k.OpenProcess(0x1000, False, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return ""
+        try:
+            buf, n = ctypes.create_unicode_buffer(520), self.wt.DWORD(520)
+            if self.k.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n)):
+                return os.path.basename(buf.value).lower()
+            return ""
+        finally:
+            self.k.CloseHandle(h)
+
+    def windows(self) -> list[dict]:
+        """Visible, titled, top-level windows, front-most first."""
+        if not IS_WIN:
+            return FAKE_WINDOWS
+        out: list[dict] = []
+        fg = self.u.GetForegroundWindow()
+
+        def cb(hwnd, _):
+            if not self.u.IsWindowVisible(hwnd) or self.u.GetWindow(hwnd, 4):  # GW_OWNER: skip dialogs/tooltips
+                return True
+            n = self.u.GetWindowTextLengthW(hwnd)
+            if n == 0:
+                return True
+            buf = ctypes.create_unicode_buffer(n + 1)
+            self.u.GetWindowTextW(hwnd, buf, n + 1)
+            exe = self._exe(hwnd)
+            if exe in ("explorer.exe", "textinputhost.exe", "applicationframehost.exe", "pythonw.exe", "python.exe"):
+                return True
+            out.append({"hwnd": int(hwnd), "title": buf.value, "exe": exe, "front": hwnd == fg,
+                        "minimized": bool(self.u.IsIconic(hwnd))})
+            return True
+
+        self.u.EnumWindows(self.EnumProc(cb), 0)
+        return out
+
+    def focus(self, hwnd: int) -> bool:
+        if not IS_WIN:
+            for w in FAKE_WINDOWS:
+                w["front"] = w["hwnd"] == hwnd
+            return True
+        u = self.u
+        if u.IsIconic(hwnd):
+            u.ShowWindow(hwnd, 9)  # SW_RESTORE
+        # Windows only lets the process that got the last input take the foreground, so: give ourselves "input"
+        # (a press of F24, which nothing uses) and borrow the current foreground thread's input state.
+        fg = u.GetForegroundWindow()
+        me = self.k.GetCurrentThreadId()
+        them = u.GetWindowThreadProcessId(fg, None) if fg else 0
+        u.keybd_event(0x87, 0, 0, 0)
+        u.keybd_event(0x87, 0, 2, 0)
+        attached = bool(them and them != me and u.AttachThreadInput(me, them, True))
+        try:
+            u.BringWindowToTop(hwnd)
+            u.SetForegroundWindow(hwnd)
+            u.SetFocus(hwnd)
+        finally:
+            if attached:
+                u.AttachThreadInput(me, them, False)
+        if u.GetForegroundWindow() != hwnd:  # last resort: the old Alt-tap trick
+            u.keybd_event(0x12, 0, 0, 0)
+            u.SetForegroundWindow(hwnd)
+            u.keybd_event(0x12, 0, 2, 0)
+        return u.GetForegroundWindow() == hwnd
+
+
+WIN = Win()
+FAKE_WINDOWS: list[dict] = []  # tests fill this in
+
+
+def match(screen: dict, w: dict) -> bool:
+    exe, title = (screen.get("exe") or "").lower(), (screen.get("title") or "").lower()
+    if not exe and not title:
+        return False
+    return (not exe or w["exe"] == exe) and (not title or title in w["title"].lower())
+
+
+def find_window(name: str, wins: Optional[list[dict]] = None) -> Optional[dict]:
+    screen = CFG["screens"].get(name)
+    if not screen:
+        return None
+    for w in wins if wins is not None else WIN.windows():
+        if match(screen, w):
+            return w
+    return None
+
+
+def front_screen(wins: list[dict]) -> Optional[str]:
+    front = next((w for w in wins if w["front"]), None)
+    if not front:
+        return None
+    return next((n for n, s in CFG["screens"].items() if match(s, front)), None)
+
+
+# ---------------------------------------------------------------- VLC
+def vlc_exe() -> str:
+    if CFG.get("vlc_path"):
+        return CFG["vlc_path"]
+    for base in (os.environ.get("ProgramFiles", r"C:\Program Files"), os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")):
+        p = Path(base) / "VideoLAN" / "VLC" / "vlc.exe"
+        if p.exists():
+            return str(p)
+    return "vlc.exe"
+
+
+class VLC:
+    """Talks to VLC's built-in web interface (we start VLC with it turned on, bound to 127.0.0.1)."""
+
+    def __init__(self):
+        self.current: Optional[str] = None  # movie key ("<folder #>/<relative path>") we last started
+
+    def _url(self, query: dict | None = None) -> str:
+        q = ("?" + urllib.parse.urlencode(query, quote_via=urllib.parse.quote)) if query else ""
+        return f"http://127.0.0.1:{CFG['vlc_http_port']}/requests/status.json{q}"
+
+    def call(self, command: Optional[str] = None, timeout: float = 1.5, **params) -> Optional[dict]:
+        q = {"command": command, **params} if command else None
+        req = urllib.request.Request(self._url(q))
+        tok = b64encode(f":{CFG['vlc_http_password']}".encode()).decode()
+        req.add_header("Authorization", f"Basic {tok}")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.loads(r.read().decode("utf-8", "replace"))
+        except Exception:
+            return None
+
+    def status(self) -> Optional[dict]:
+        st = self.call()
+        if not st:
+            return None
+        info = (st.get("information") or {}).get("category") or {}
+        meta = info.get("meta") or {}
+        subs, audio = [], []
+        for cat, v in info.items():
+            m = re.fullmatch(r"(?:Stream|Flux) (\d+)", cat)
+            if not m or not isinstance(v, dict):
+                continue
+            kind = (v.get("Type") or "").lower()
+            label = v.get("Language") or v.get("Description") or f"Track {m.group(1)}"
+            if v.get("Description") and v.get("Language") and v["Description"] != v["Language"]:
+                label = f"{v['Language']} ({v['Description']})"
+            if kind in ("subtitle", "sous-titres"):
+                subs.append({"id": int(m.group(1)), "label": label})
+            elif kind == "audio":
+                audio.append({"id": int(m.group(1)), "label": label})
+        length = st.get("length") or 0
+        return {
+            "state": st.get("state"),  # playing / paused / stopped
+            "time": st.get("time") or 0, "length": length,
+            "position": st.get("position") or 0,
+            "volume": round((st.get("volume") or 0) / 2.56),  # VLC's 256 = 100%
+            "fullscreen": bool(st.get("fullscreen")),
+            "file": meta.get("filename"), "title": meta.get("title") or meta.get("filename"),
+            "key": self.current,
+            "subtitles": sorted(subs, key=lambda s: s["id"]), "audio": sorted(audio, key=lambda s: s["id"]),
+            "updated_at": time.time(),
+        }
+
+    def play(self, path: Path, key: str, start: Optional[float]) -> None:
+        uri = path.as_uri()
+        self.current = key
+        if self.call() is not None:  # our VLC is already up: swap the movie in
+            self.call("pl_empty")
+            self.call("in_play", input=uri)
+        else:
+            # A VLC someone opened by hand has no web interface we can reach; close it so sound doesn't overlap
+            if find_window("movies"):
+                subprocess.run(["taskkill", "/IM", "vlc.exe", "/F"], capture_output=True)
+                time.sleep(0.8)
+            args = [vlc_exe(), "--extraintf=http", "--http-host=127.0.0.1", f"--http-port={CFG['vlc_http_port']}",
+                    f"--http-password={CFG['vlc_http_password']}", "--fullscreen", "--no-qt-privacy-ask",
+                    "--qt-continue=0", "--no-video-title-show", str(path)]
+            subprocess.Popen(args, close_fds=True)
+        # wait for it to start, then: fullscreen, jump to where we left off
+        for _ in range(40):
+            time.sleep(0.25)
+            st = self.status()
+            if st and st["state"] == "playing" and st["length"]:
+                if not st["fullscreen"]:
+                    self.call("fullscreen")
+                if start and start > 5:
+                    self.call("seek", val=str(int(start)))
+                break
+        w = find_window("movies")
+        if w:
+            WIN.focus(w["hwnd"])
+
+
+VLC_ = VLC()
+
+
+def _poll_progress() -> None:
+    """Every few seconds, note how far into the movie we are (for resume + "watched")."""
+    while True:
+        time.sleep(5)
+        try:
+            if not VLC_.current:
+                continue
+            st = VLC_.status()
+            if st and st["length"] and st["state"] in ("playing", "paused"):
+                WATCHED.note(VLC_.current, st["time"], st["length"])
+        except Exception:
+            log.exception("progress poll")
+
+
+# ---------------------------------------------------------------- movies
+TAGS = re.compile(r"\b(2160p|1080p|720p|480p|4k|uhd|hdr\d*|dv|x26[45]|h\.?26[45]|hevc|avc|bluray|blu-ray|brrip|bdrip|"
+                  r"web-?dl|webrip|web|hdtv|dvdrip|remux|aac\d?|ac3|dts(-hd)?|truehd|atmos|10bit|proper|repack|"
+                  r"extended|unrated|remastered|imax|yify|yts|rarbg)\b.*$", re.I)
+
+
+def nice_title(stem: str) -> tuple[str, Optional[int]]:
+    """"The.Thing.1982.1080p.BluRay.x264" -> ("The Thing", 1982)."""
+    s = re.sub(r"[._]+", " ", stem)
+    s = re.sub(r"\[[^\]]*\]", " ", s)
+    year = None
+    # the last year-looking number that isn't the very start of the title ("2001 A Space Odyssey 1968")
+    years = [m for m in re.finditer(r"\(?\b((?:19|20)\d{2})\b\)?", s) if m.start() > 0 and int(m.group(1)) <= time.localtime().tm_year + 1]
+    if years:
+        m = years[-1]
+        year, s = int(m.group(1)), s[:m.start()]
+    s = TAGS.sub("", s)
+    s = re.sub(r"\s{2,}", " ", s).strip(" -(")
+    return (s or stem), year
+
+
+def _art(f: Path) -> Optional[Path]:
+    for ext in ART_EXT:
+        for cand in (f.with_suffix(ext), f.with_name(f.stem + "-poster" + ext)):
+            if cand.exists():
+                return cand
+    folder = f.parent
+    if folder.parent != folder:
+        for name in ART_NAMES:
+            for ext in ART_EXT:
+                cand = folder / (name + ext)
+                if cand.exists():
+                    return cand
+    return None
+
+
+_cache: dict[str, Any] = {"at": 0.0, "movies": []}
+
+
+def scan(force: bool = False) -> list[dict]:
+    if not force and time.time() - _cache["at"] < 60:
+        return _cache["movies"]
+    movies = []
+    for i, root in enumerate(CFG["movie_folders"]):
+        rootp = Path(root)
+        if not rootp.is_dir():
+            log.warning("Movie folder not found: %s", root)
+            continue
+        for dirpath, dirs, files in os.walk(rootp):
+            dirs[:] = [d for d in dirs if not d.startswith(".") and d.lower() not in ("sample", "samples", "extras", "featurettes")]
+            for fn in files:
+                f = Path(dirpath) / fn
+                if f.suffix.lower() not in VIDEO_EXT or "sample" in f.stem.lower():
+                    continue
+                try:
+                    stt = f.stat()
+                except OSError:
+                    continue
+                if stt.st_size < 50_000_000:  # skip trailers and junk under 50 MB
+                    continue
+                rel = f.relative_to(rootp).as_posix()
+                # a movie in its own folder ("Jaws (1975)/jaws.mkv") gets the folder's name
+                stem = f.stem
+                if f.parent != rootp and (len(re.sub(r"[^A-Za-z]", "", stem)) < 3 or
+                                          (nice_title(f.parent.name)[1] and not nice_title(stem)[1])):
+                    stem = f.parent.name
+                title, year = nice_title(stem)
+                if not year and f.parent != rootp:
+                    _, year = nice_title(f.parent.name)
+                movies.append({"id": f"{i}/{rel}", "title": title, "year": year, "size": stt.st_size,
+                               "added": stt.st_mtime, "art": bool(_art(f)), "folder": f.parent.name if f.parent != rootp else ""})
+    movies.sort(key=lambda m: m["title"].lower())
+    _cache.update(at=time.time(), movies=movies)
+    return movies
+
+
+def resolve(mid: str) -> Path:
+    """Movie id -> real file, refusing anything outside the movie folders."""
+    try:
+        i, rel = mid.split("/", 1)
+        root = Path(CFG["movie_folders"][int(i)]).resolve()
+    except (ValueError, IndexError):
+        raise HTTPException(404, "No such movie")
+    p = (root / rel).resolve()
+    if root not in p.parents or not p.is_file():
+        raise HTTPException(404, "No such movie")
+    return p
+
+
+# ---------------------------------------------------------------- API
+app = FastAPI(title="YT Buddy agent", version=str(VERSION))
+
+
+def auth(x_agent_key: str = Header(default="")) -> None:
+    if not hmac.compare_digest(x_agent_key.encode(), CFG["key"].encode()):
+        raise HTTPException(401, "Wrong or missing X-Agent-Key")
+
+
+@app.on_event("startup")
+def _start() -> None:
+    threading.Thread(target=_poll_progress, daemon=True).start()
+    threading.Thread(target=scan, daemon=True).start()
+    log.info("YT Buddy agent v%s listening on port %s", VERSION, CFG["port"])
+
+
+def screens_out(wins: list[dict]) -> list[dict]:
+    out = []
+    for name, s in CFG["screens"].items():
+        w = find_window(name, wins)
+        out.append({"name": name, "label": s.get("label", name), "icon": s.get("icon", ""),
+                    "exe": s.get("exe", ""), "title": s.get("title", ""), "running": bool(w),
+                    "front": bool(w and w["front"]), "window": w["title"] if w else None})
+    return out
+
+
+@app.get("/status", dependencies=[Depends(auth)])
+def status():
+    wins = WIN.windows()
+    vlc = VLC_.status()
+    movie = None
+    if vlc and VLC_.current:
+        m = next((m for m in _cache["movies"] if m["id"] == VLC_.current), None)
+        movie = {**(m or {}), **vlc}
+        if m:
+            movie["title"] = m["title"]
+    return {"version": VERSION, "hostname": os.environ.get("COMPUTERNAME", ""), "front": front_screen(wins),
+            "screens": screens_out(wins), "vlc": movie or vlc, "time": time.time()}
+
+
+@app.get("/windows", dependencies=[Depends(auth)])
+def windows():
+    """Every window open right now, so you can pick which one is which screen."""
+    return [{k: w[k] for k in ("title", "exe", "front")} for w in WIN.windows()]
+
+
+class ScreenBody(BaseModel):
+    exe: Optional[str] = None
+    title: Optional[str] = None
+    label: Optional[str] = None
+    icon: Optional[str] = None
+    launch: Optional[list[str]] = None
+
+
+@app.post("/screens/{name}", dependencies=[Depends(auth)])
+def set_screen(name: str, b: ScreenBody):
+    if not re.fullmatch(r"[a-z0-9_-]{1,20}", name):
+        raise HTTPException(400, "Screen names are short lowercase words")
+    with _lock:
+        s = CFG["screens"].setdefault(name, {"label": name, "icon": "🖥️"})
+        for k, v in b.model_dump(exclude_none=True).items():
+            s[k] = v.lower() if k == "exe" else v
+        save_config(CFG)
+    return status()
+
+
+@app.post("/focus/{name}", dependencies=[Depends(auth)])
+def focus(name: str):
+    screen = CFG["screens"].get(name)
+    if not screen:
+        raise HTTPException(404, f"No screen called {name}")
+    wins = WIN.windows()
+    leaving = front_screen(wins)
+    if CFG.get("pause_movie_on_switch") and name != "movies" and leaving == "movies":
+        VLC_.call("pl_forcepause")
+    w = find_window(name, wins)
+    if not w and screen.get("launch"):
+        log.info("Starting %s: %s", name, screen["launch"])
+        try:
+            subprocess.Popen(screen["launch"], close_fds=True)
+        except OSError as e:
+            raise HTTPException(500, f"Couldn't start {screen.get('label', name)}: {e}")
+        for _ in range(40):
+            time.sleep(0.25)
+            w = find_window(name)
+            if w:
+                break
+    if not w:
+        raise HTTPException(404, f"{screen.get('label', name)} isn't open" + ("" if screen.get("launch") else " (and there's no launch command for it)"))
+    ok = WIN.focus(w["hwnd"])
+    if name == "movies":
+        VLC_.call("pl_forceresume")
+    return {"ok": ok, **status()}
+
+
+@app.get("/movies", dependencies=[Depends(auth)])
+def movies(refresh: bool = False):
+    out = []
+    for m in scan(refresh):
+        w = WATCHED.data.get(m["id"]) or {}
+        out.append({**m, "pos": w.get("pos", 0), "len": w.get("len", 0), "done": w.get("done", False),
+                    "last": w.get("last", 0), "plays": w.get("plays", 0)})
+    return {"movies": out, "folders": CFG["movie_folders"], "playing": VLC_.current}
+
+
+@app.get("/movies/art", dependencies=[Depends(auth)])
+def movie_art(id: str):
+    a = _art(resolve(id))
+    if not a:
+        raise HTTPException(404, "No poster")
+    return FileResponse(a, headers={"Cache-Control": "max-age=86400"})
+
+
+class PlayBody(BaseModel):
+    id: Optional[str] = None
+    from_start: bool = False
+    surprise: bool = False  # 🎲 pick something unwatched for me
+
+
+@app.post("/movies/play", dependencies=[Depends(auth)])
+def play(b: PlayBody):
+    mid = b.id
+    if b.surprise or not mid:
+        pool = [m for m in scan() if not (WATCHED.data.get(m["id"]) or {}).get("done")] or scan()
+        if not pool:
+            raise HTTPException(404, "No movies found. Check movie_folders in config.json")
+        mid = random.choice(pool)["id"]
+    path = resolve(mid)
+    w = WATCHED.data.get(mid) or {}
+    start = None if b.from_start or w.get("done") else w.get("pos")
+    WATCHED.started(mid)
+    VLC_.play(path, mid, start)
+    return {"id": mid, "resumed_at": start, **status()}
+
+
+class DoneBody(BaseModel):
+    id: str
+    done: bool = True
+
+
+@app.post("/movies/watched", dependencies=[Depends(auth)])
+def mark_watched(b: DoneBody):
+    resolve(b.id)
+    WATCHED.set_done(b.id, b.done)
+    return {"ok": True}
+
+
+class VlcBody(BaseModel):
+    val: Optional[float] = None
+
+
+@app.post("/vlc/{cmd}", dependencies=[Depends(auth)])
+def vlc(cmd: str, b: Optional[VlcBody] = None):
+    """toggle | play | pause | stop | seek (val = seconds) | skip (val = ± seconds) | volume (0-125)
+    | subtitle (val = track id, -1 = off) | audio (val = track id) | fullscreen"""
+    v = b.val if b else None
+    st = VLC_.status()
+    if st is None:
+        raise HTTPException(409, "VLC isn't running")
+    if cmd == "toggle":
+        VLC_.call("pl_pause")
+    elif cmd == "play":
+        VLC_.call("pl_forceresume")
+    elif cmd == "pause":
+        VLC_.call("pl_forcepause")
+    elif cmd == "stop":
+        if VLC_.current:
+            WATCHED.note(VLC_.current, st["time"], st["length"], force=True)
+        VLC_.call("pl_stop")
+    elif cmd == "seek" and v is not None:
+        VLC_.call("seek", val=str(int(max(0, v))))
+    elif cmd == "skip" and v is not None:
+        VLC_.call("seek", val=f"{int(v):+d}")
+    elif cmd == "volume" and v is not None:
+        VLC_.call("volume", val=str(int(max(0, min(125, v)) * 2.56)))
+    elif cmd == "subtitle" and v is not None:
+        VLC_.call("subtitle_track", val=str(int(v)))
+    elif cmd == "audio" and v is not None:
+        VLC_.call("audio_track", val=str(int(v)))
+    elif cmd == "fullscreen":
+        VLC_.call("fullscreen")
+    else:
+        raise HTTPException(400, f"Don't know how to {cmd}")
+    time.sleep(0.15)
+    return VLC_.status()
+
+
+# ---------------------------------------------------------------- self-update (YT Buddy pushes its copy of this file)
+@app.post("/agent/update", dependencies=[Depends(auth)])
+async def self_update(request: Request):
+    code = (await request.body()).decode("utf-8")
+    m = re.search(r"^VERSION = (\d+)", code, re.M)
+    if not m:
+        raise HTTPException(400, "That doesn't look like mc_agent.py")
+    try:
+        compile(code, "mc_agent.py", "exec")
+    except SyntaxError as e:
+        raise HTTPException(400, f"New version doesn't compile: {e}")
+    me = Path(__file__).resolve()
+    me.with_suffix(".py.bak").write_bytes(me.read_bytes())
+    me.write_text(code, encoding="utf-8")
+    log.info("Updated to v%s; restarting", m.group(1))
+    threading.Thread(target=_restart, daemon=True).start()
+    return {"ok": True, "version": int(m.group(1))}
+
+
+def _restart() -> None:
+    time.sleep(0.7)
+    flags = 0x00000008 | 0x00000200 if IS_WIN else 0  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--wait-for-port"], creationflags=flags, close_fds=True)
+    os._exit(0)
+
+
+def main() -> None:
+    import socket
+    import uvicorn
+    if "--wait-for-port" in sys.argv:  # after a self-update, the old copy may still be letting go of the port
+        for _ in range(40):
+            with socket.socket() as s:
+                if s.connect_ex(("127.0.0.1", CFG["port"])) != 0:
+                    break
+            time.sleep(0.25)
+    if "--show-key" in sys.argv:
+        print(CFG["key"])
+        return
+    uvicorn.run(app, host=CFG.get("host", "0.0.0.0"), port=int(CFG["port"]), log_level="warning",
+                log_config=None)
+
+
+if __name__ == "__main__":
+    main()

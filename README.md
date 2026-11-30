@@ -16,6 +16,9 @@ and it's a lot nicer to browse with than the YouTube app.
   Tap again for 💩 (the really bad ones), a third time to clean it up. See the 🤮 Hall of Shame in History
 - **History** of everything that plays on the TV, even videos started from the phone app
 - **Remote**: play/pause, next/previous, seek, volume, play a pasted link, D-pad for the TV interface
+- **🎬 Media center** (optional, with the Windows agent): switch the big screen between YouTube, YouTube TV and
+  movies with one tap, browse your movie folder (posters, resume, "continue watching", 🎲 surprise me) and run VLC
+  from your phone: pause, seek, volume, subtitles, audio track. Starting a movie pauses YouTube for you
 - **Updates itself** from GitHub: ⚙ → Updates (it also checks once a day and shows **↑ Update** when there's something new)
 
 No API key: search uses YouTube's own web endpoints, with yt-dlp as a fallback.
@@ -41,6 +44,23 @@ Then open `http://<container-ip>:8090` on your phone.
 2. Type the code into YT Buddy → Connect
 
 The pairing is saved and survives reboots. If the TV tab closes, YT Buddy keeps retrying and reconnects when it's back.
+
+## Media center agent (Windows)
+A small Python program on the media center PC that YT Buddy talks to. In PowerShell on that PC (no admin needed;
+Windows asks once for the firewall rule):
+
+    irm https://raw.githubusercontent.com/jasondoss/yt-buddy/main/agent/install.ps1 | iex
+
+It asks where your movies are, installs Python if needed, starts at logon, and prints an **address** and **key**.
+Put those in YT Buddy: ⚙ → **Media center** → Connect. Then ⚙ → Media center → **Pick window** tells it which
+window is YouTube, which is YouTube TV, and which is VLC (it guesses Chrome / Edge / VLC to start with).
+
+- Lives in `%LOCALAPPDATA%\YTBuddyAgent`: `config.json` (key, `movie_folders`, screens), `watched.json` (progress), `agent.log`
+- More than one movie folder: add it to `movie_folders` in `config.json`, then ↻ on the Movies tab
+- Posters: drop `poster.jpg` (or `folder.jpg`) in a movie's folder, or `<movie name>.jpg` next to the file
+- VLC is started with its web interface on 127.0.0.1 only, so nothing new is exposed. If you open VLC by hand,
+  the agent closes it before starting a movie so the sound doesn't double up
+- Updating: when YT Buddy has a newer agent, ⚙ → Media center shows **↑ Update agent** and pushes it over
 
 ## Updating
 - **From the app:** ⚙ → Updates → **Update now**. It pulls from GitHub, refreshes packages and restarts (under a minute);
@@ -108,3 +128,11 @@ After editing `env`: `systemctl restart yt-buddy`. Logs: `journalctl -u yt-buddy
 | GET | /api/update | – (version + updater status) |
 | POST | /api/update/{check,update} | – |
 | POST | /api/reconnect, /api/unpair | – |
+| GET / POST | /api/mc/config | `{"url": "http://192.168.x.x:8095", "key": "…"}` (the media center agent) |
+| GET | /api/mc/status | – (which screen is in front, what VLC is playing) |
+| POST | /api/mc/focus/{youtube,yttv,movies} | – (bring that screen to the front; pauses YouTube for the others) |
+| POST | /api/mc/panic | – (🙈 pause YouTube and the movie) |
+| GET | /api/mc/movies[?refresh=true] | – |
+| POST | /api/mc/play | `{"id": "…", "from_start": false}` or `{"surprise": true}` |
+| POST | /api/mc/vlc/{toggle,play,pause,stop,seek,skip,volume,subtitle,audio,fullscreen} | `{"val": 30}` |
+| POST | /api/mc/watched | `{"id": "…", "done": true}` |

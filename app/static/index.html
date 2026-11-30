@@ -310,6 +310,7 @@
     margin: 0 -16px 14px; padding: calc(6px + env(safe-area-inset-top)) 16px 8px; border: none; border-radius: 0;
     background: rgba(15, 15, 16, .92); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
     border-bottom: 1px solid transparent; transition: border-color .2s, box-shadow .2s; }
+  body:not(.wide) #remoteView > .tabs:not(.side-tabs) button { padding: 9px 2px; min-width: 0; font-size: clamp(12.5px, 3.5vw, 15px); }
   body:not(.wide) #remoteView > .tabs.stuck { border-bottom-color: var(--line); box-shadow: 0 6px 16px rgba(0,0,0,.45); }
   body:not(.wide) #remoteView > .tabs:not(.side-tabs) button { background: transparent; }
   body:not(.wide) #remoteView > .tabs:not(.side-tabs) button.active { background: #2c2c32; }
@@ -400,6 +401,91 @@
   .np-actions .np-share { flex: 0 0 46px !important; padding: 8px 0; }
   .np-share.copied { background: #163a28; border-color: #1f7a4a; }
   .x { flex: 0 0 auto !important; width: 34px; color: var(--dim); }
+
+  /* ---------- media center: screens + movies ---------- */
+  .scr-btns { display: grid; grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); gap: 8px; }
+  .scr-btn { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 12px 6px; font-size: 13px; font-weight: 600; }
+  .scr-btn .ic { font-size: 24px; line-height: 1; }
+  .scr-btn .st { font-size: 10.5px; font-weight: 500; color: var(--dim); }
+  .scr-btn.on { background: #13304f; border-color: #3d8bff; box-shadow: 0 0 0 1px #3d8bff, 0 0 14px rgba(61,139,255,.35); }
+  .scr-btn.on .st { color: #9cc9ff; }
+  .scr-btn.off { opacity: .6; }
+  .scr-btn.zap { animation: zap .45s steps(6); }
+  @keyframes zap { 0% { filter: contrast(3) brightness(2); } 30% { transform: skewX(8deg); } 60% { transform: skewX(-6deg); filter: hue-rotate(90deg); } 100% { filter: none; transform: none; } }
+  .panic { width: 100%; margin-top: 8px; font-size: 13px; color: var(--dim); }
+  .mc-off { font-size: 12px; color: var(--warn); margin-top: 8px; }
+  .mv-tools { display: flex; gap: 8px; } .mv-tools input { flex: 1; }
+  .mv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 12px 10px; }
+  .mv { cursor: pointer; min-width: 0; }
+  .mv .pst { position: relative; aspect-ratio: 2/3; border-radius: 8px; overflow: hidden; background: #222 center/cover no-repeat;
+    box-shadow: 0 3px 10px rgba(0,0,0,.4); transition: transform .15s; }
+  .mv:active .pst { transform: scale(.96); }
+  .poster-big.gen { display: flex; flex-direction: column; justify-content: space-between; padding: 10px; }
+  .poster-big.gen .e { font-size: 46px; text-align: center; margin-top: 20%; }
+  .poster-big.gen .gt { font-size: 14px; font-weight: 800; text-transform: uppercase; line-height: 1.15; text-shadow: 0 2px 4px rgba(0,0,0,.6); }
+  .menu-list button.primary { background: var(--accent); border-color: var(--accent); font-weight: 700; }
+  .mv .pst.gen { display: flex; flex-direction: column; justify-content: space-between; padding: 8px; }
+  .mv .pst.gen .e { font-size: 34px; text-align: center; margin-top: 18%; filter: drop-shadow(0 3px 4px rgba(0,0,0,.5)); }
+  .mv .pst.gen .gt { font-size: 12px; font-weight: 800; line-height: 1.15; text-transform: uppercase; letter-spacing: .03em;
+    text-shadow: 0 2px 4px rgba(0,0,0,.6); display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+  .mv .nm { font-size: 12.5px; font-weight: 600; margin-top: 5px; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .mv .yr { font-size: 11px; color: var(--dim); }
+  .mv.done .pst { filter: saturate(.35) brightness(.7); }
+  .mv .seen { position: absolute; right: 5px; top: 5px; background: rgba(0,0,0,.8); color: #6ee7a8; font-size: 10px; font-weight: 800; padding: 2px 6px; border-radius: 4px; }
+  .mv .now { position: absolute; left: 5px; top: 5px; background: #3d8bff; color: #fff; font-size: 10px; font-weight: 800; padding: 2px 6px; border-radius: 4px; display: inline-flex; gap: 4px; align-items: center; }
+  .mv.playing .pst { box-shadow: 0 0 0 2px #3d8bff, 0 0 16px rgba(61,139,255,.5); }
+  .mv .pst .wbar { height: 5px; }
+  .mv-row { display: flex; gap: 10px; overflow-x: auto; scrollbar-width: none; padding-bottom: 4px; }
+  .mv-row .mv { flex: 0 0 96px; }
+  .mv-now { display: flex; gap: 12px; }
+  .mv-now .pst { flex: 0 0 70px; aspect-ratio: 2/3; border-radius: 6px; background: #222 center/cover; display: grid; place-items: center; font-size: 30px; }
+  .mv-now .tx { flex: 1; min-width: 0; }
+  .marquee { display: inline-block; font-size: 10px; font-weight: 800; letter-spacing: .12em; color: #ffd257; padding: 2px 8px;
+    border: 1px dashed #ffd257; border-radius: 4px; animation: bulbs 1s steps(2) infinite; }
+  @keyframes bulbs { 50% { border-color: #8a6d1c; color: #ffe9a8; } }
+  .mv-trk { display: flex; gap: 8px; margin-top: 8px; } .mv-trk button { flex: 1; font-size: 13px; padding: 8px; }
+  .poster-big { width: 120px; aspect-ratio: 2/3; border-radius: 8px; background: #222 center/cover; flex: 0 0 auto; position: relative; overflow: hidden; }
+  /* 🎬 curtains */
+  .curtain { position: fixed; inset: 0; z-index: 90; pointer-events: none; overflow: hidden; }
+  .curtain .cl, .curtain .cr { position: absolute; top: 0; bottom: 0; width: 51%;
+    background: repeating-linear-gradient(90deg, #7a0f16 0 18px, #a3151f 18px 34px, #5e0a10 34px 44px);
+    box-shadow: inset 0 -40px 60px rgba(0,0,0,.5); }
+  .curtain .cl { left: 0; animation: cl 2.8s cubic-bezier(.6,0,.3,1) forwards; }
+  .curtain .cr { right: 0; animation: cr 2.8s cubic-bezier(.6,0,.3,1) forwards; }
+  @keyframes cl { 0% { transform: translateX(-100%); } 22%, 62% { transform: none; } 100% { transform: translateX(-100%) scaleX(.4); } }
+  @keyframes cr { 0% { transform: translateX(100%); } 22%, 62% { transform: none; } 100% { transform: translateX(100%) scaleX(.4); } }
+  .curtain .valance { position: absolute; left: 0; right: 0; top: 0; height: 10vh; z-index: 2;
+    background: radial-gradient(circle at 50% -40%, #c21a25, #6d0c12); box-shadow: 0 6px 14px rgba(0,0,0,.6);
+    animation: fadeio 2.8s both; }
+  .curtain .sign { position: absolute; left: 50%; top: 42%; z-index: 3; transform: translate(-50%, -50%); text-align: center; width: 86vw;
+    animation: sign 2.8s cubic-bezier(.3,1.5,.5,1) both; }
+  .curtain .sign .ns { font-size: 13px; font-weight: 800; letter-spacing: .3em; color: #ffd257; }
+  .curtain .sign .nt { font-size: clamp(28px, 8vw, 64px); font-weight: 900; color: #fff3c4; line-height: 1.05; margin-top: 6px;
+    text-shadow: 0 0 12px #ffb300, 0 4px 0 #6b3a14; }
+  @keyframes sign { 0%, 15% { opacity: 0; transform: translate(-50%, -50%) scale(.4); } 28% { opacity: 1; transform: translate(-50%, -50%) scale(1.06); }
+    35%, 60% { transform: translate(-50%, -50%) scale(1); opacity: 1; } 75%, 100% { opacity: 0; transform: translate(-50%, -60%) scale(.9); } }
+  @keyframes fadeio { 0% { opacity: 0; } 15%, 70% { opacity: 1; } 100% { opacity: 0; } }
+  .curtain .corn { position: absolute; bottom: -8vh; left: var(--x); font-size: var(--sz); z-index: 4;
+    animation: corn var(--dur) cubic-bezier(.2,.7,.5,1) var(--delay) both; }
+  @keyframes corn { 0% { transform: translateY(0) rotate(0); opacity: 0; } 10% { opacity: 1; }
+    50% { transform: translateY(var(--h)) rotate(calc(var(--spin) / 2)); } 100% { transform: translateY(12vh) rotate(var(--spin)); opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { .curtain { display: none; } }
+  /* 🎲 slot machine */
+  .slot { height: 92px; overflow: hidden; border-radius: 12px; background: #0b0b0d; border: 2px solid #ffd257; position: relative;
+    box-shadow: inset 0 18px 20px -10px #000, inset 0 -18px 20px -10px #000; }
+  .slot .reel { text-align: center; font-size: 22px; font-weight: 800; line-height: 92px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 10px; }
+  .slot .reel.spin { animation: reel .09s linear infinite; filter: blur(1px); }
+  @keyframes reel { from { transform: translateY(-30%); } to { transform: translateY(30%); } }
+  .slot.win { animation: winflash .5s 3; }
+  @keyframes winflash { 50% { box-shadow: 0 0 24px #ffd257, inset 0 0 20px #ffd25788; } }
+  body.wide #tab-movies { grid-column: 3; grid-row: 2; }
+  .win-row { display: flex; gap: 10px; align-items: center; width: 100%; text-align: left; margin-bottom: 6px; background: #222227; padding: 10px 12px; font-size: 14px; }
+  .win-row .wx { flex: 1; min-width: 0; } .win-row .wx div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .scr-map { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 13px; }
+  .scr-map:first-child { border-top: none; }
+  .scr-map .sm-x { flex: 1; min-width: 0; } .scr-map .sm-x div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .scr-map button { padding: 6px 10px; font-size: 12px; }
+  input[type=password] { width: 100%; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line); background: #111114; color: var(--text); font-size: 16px; outline: none; }
 </style>
 </head>
 <body>
@@ -432,12 +518,14 @@
     <div class="tabs">
       <button data-tab="search" class="active">Search</button>
       <button data-tab="player">Playing</button>
+      <button data-tab="movies" class="hidden mc-tab">Movies</button>
       <button data-tab="subs">Subs<b class="tab-badge hidden" id="subsBadge"></b></button>
       <button data-tab="later">Later</button>
       <button data-tab="history">History</button>
     </div>
     <div id="sideTabs" class="tabs side-tabs">
       <button data-side="subs" class="active">Subs<b class="tab-badge hidden" id="subsBadge2"></b></button>
+      <button data-side="movies" class="hidden mc-tab">Movies</button>
       <button data-side="later">Later</button>
       <button data-side="history">History</button>
     </div>
@@ -559,6 +647,12 @@
     </div>
 
     <div id="tab-player" class="hidden">
+    <div id="scrCard" class="card hidden">
+      <div class="sec-h"><h2>On the big screen</h2><span id="scrHost" class="muted small"></span></div>
+      <div id="scrBtns" class="scr-btns"></div>
+      <div id="scrOff" class="mc-off hidden"></div>
+      <button id="panicBtn" class="panic mc">🙈 Pause everything</button>
+    </div>
     <div class="card">
       <div id="idle" class="idle">Nothing playing yet. Paste a link below to start something.</div>
       <div id="np" class="hidden">
@@ -619,9 +713,64 @@
 
     </div><!-- /tab-player -->
 
+    <div id="tab-movies" class="hidden">
+      <div id="mvNowCard" class="card hidden">
+        <div class="sec-h"><h2><span class="marquee">NOW SHOWING</span></h2><button id="mvShow" class="mc hidden">📺 Show it</button></div>
+        <div class="mv-now">
+          <div id="mvNowPst" class="pst"></div>
+          <div class="tx"><div id="mvNowTitle" class="title"></div><div id="mvNowSub" class="author"></div></div>
+        </div>
+        <div id="mvBar" class="bar"><div class="track"></div><div id="mvFill" class="fill"></div></div>
+        <div class="times"><span id="mvCur">0:00</span><span id="mvDur">0:00</span></div>
+        <div class="transport">
+          <button class="mc" data-mvskip="-30" title="Back 30s"><svg viewBox="0 0 24 24"><path d="M11 18V6l-8.5 6 8.5 6zm.5-6 8.5 6V6l-8.5 6z"/></svg></button>
+          <button id="mvPlay" class="big mc" title="Play/Pause"><svg id="mvPlayIcon" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>
+          <button class="mc" data-mvskip="30" title="Forward 30s"><svg viewBox="0 0 24 24"><path d="M4 18l8.5-6L4 6v12zm9-12v12l8.5-6L13 6z"/></svg></button>
+        </div>
+        <div class="row mt"><button class="mc" data-mvskip="-10">« 10s</button><button class="mc" data-mvskip="60">1 min »</button><button id="mvStop" class="mc">⏹ Stop</button></div>
+        <div class="vol">
+          <svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4z"/></svg>
+          <input id="mvVol" type="range" min="0" max="125" step="1">
+          <span id="mvVolNum" style="width:34px;text-align:right">–</span>
+        </div>
+        <div class="mv-trk"><button id="mvSubs" class="mc">💬 Subtitles</button><button id="mvAudio" class="mc">🔊 Audio</button></div>
+      </div>
+      <div id="mvContCard" class="card hidden">
+        <h2>Continue watching</h2>
+        <div id="mvCont" class="mv-row"></div>
+      </div>
+      <div class="card">
+        <div class="mv-tools">
+          <input id="mvQ" type="text" placeholder="Find a movie…" autocomplete="off">
+          <button id="mvSurprise" class="primary mc" title="Pick something I haven't seen">🎲</button>
+        </div>
+        <div class="chips" id="mvSort">
+          <button class="chip on" type="button" data-mvsort="az">A–Z</button>
+          <button class="chip" type="button" data-mvsort="new">Recently added</button>
+          <button class="chip" type="button" data-mvsort="unseen">Not seen</button>
+          <button class="chip" type="button" data-mvsort="year">By year</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="sec-h"><h2 id="mvCount">Movies</h2><button id="mvRefresh" class="mc" title="Look for new movies">↻</button></div>
+        <div id="mvGrid" class="mv-grid"></div>
+        <div id="mvStatus" class="spin hidden"></div>
+      </div>
+    </div>
+
     <div id="tab-settings" class="hidden">
       <button id="setBack" class="back">‹ Back</button>
       <div id="updCard" class="card"><h2>Updates</h2><div class="muted small">Loading…</div></div>
+      <div class="card" id="mcCard">
+        <h2>Media center</h2>
+        <p class="small muted" style="margin-top:0">The YT Buddy agent on the Windows PC switches between YouTube, YouTube TV and movies, and plays your movies in VLC.
+          Install it there with PowerShell:<br><code style="font-size:11px;word-break:break-all">irm https://raw.githubusercontent.com/jasondoss/yt-buddy/main/agent/install.ps1 | iex</code></p>
+        <input id="mcUrl" type="text" placeholder="http://192.168.x.x:8095" autocomplete="off">
+        <input id="mcKey" type="password" class="mt" placeholder="Agent key (install.ps1 shows it)" autocomplete="off">
+        <div class="row mt"><button id="mcSave" class="primary">Connect</button></div>
+        <div id="mcMsg" class="small muted mt"></div>
+        <div id="mcMap" class="mt hidden"></div>
+      </div>
       <div class="card">
         <h2>TV connection</h2>
         <div id="connInfo" class="small muted"></div>
@@ -733,7 +882,7 @@ function render() {
     $("miniProg").style.width = S.duration ? `${Math.min(100, curTime() / S.duration * 100)}%` : "0";
   }
   if (S.volume != null && Date.now() - volTouched > 1500) { $("vol").value = S.volume; $("volNum").textContent = S.volume; }
-  document.querySelectorAll("#tab-player button, #mini button, .res .acts button:not(.x), #chPlayAll, #chQueueAll").forEach(b => b.disabled = !S.connected);
+  document.querySelectorAll("#tab-player button:not(.mc):not(.scr-btn), #mini button, .res .acts button:not(.x), #chPlayAll, #chQueueAll").forEach(b => b.disabled = !S.connected);
 }
 
 async function poll() {
@@ -784,9 +933,9 @@ document.querySelectorAll("[data-key]").forEach(b => b.onclick = () => api("/api
 
 
 // tabs: one at a time on a phone; Search | Playing | Subs/History side by side on a wide screen
-const TABS = ["search", "subs", "later", "history", "player", "channel", "settings"];
-const SWIPE_ORDER = ["search", "player", "subs", "later", "history"];
-const LEFT = ["search", "channel", "settings"], RIGHT = ["subs", "later", "history"];
+const TABS = ["search", "subs", "later", "history", "player", "channel", "settings", "movies"];
+let SWIPE_ORDER = ["search", "player", "subs", "later", "history"];
+const LEFT = ["search", "channel", "settings"], RIGHT = ["subs", "later", "history", "movies"];
 const wide = matchMedia("(min-width: 1100px)");
 let prevTab = "search", leftTab = "search", rightTab = "subs";
 const isOverlay = t => t === "channel" || t === "settings";
@@ -814,7 +963,8 @@ function setTab(t, anim) {
   if (t === "subs") { loadFavs(); loadFeed(); }
   if (t === "history") loadHist();
   if (t === "later") loadLater();
-  if (t === "settings") drawUpd();
+  if (t === "settings") { drawUpd(); drawMcSettings(); }
+  if (t === "movies") loadMovies();
   if (wide.matches) $("tab-" + t).scrollTop = 0; else window.scrollTo(0, 0);
   applyLayout(anim);
 }
@@ -832,7 +982,7 @@ wide.addEventListener("change", () => {
 // swipe left/right between tabs on a phone
 (() => {
   let x0 = null, y0 = 0, t0 = 0;
-  const ignore = el => el.closest('.qgrip, input[type=range], .bar, .favs, .chips, select, input[type=text], .dpad, .upd-log');
+  const ignore = el => el.closest('.qgrip, input[type=range], .bar, .favs, .chips, .mv-row, .slot, select, input[type=text], .dpad, .upd-log');
   document.addEventListener("touchstart", e => {
     if (wide.matches || e.touches.length !== 1 || ignore(e.target) || $("remoteView").classList.contains("hidden")) { x0 = null; return; }
     x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; t0 = Date.now();
@@ -1879,6 +2029,314 @@ function videoMenu(id) {
     else if (m === "copy") toast(await copyText(`https://youtu.be/${id}`) ? "Link copied" : `https://youtu.be/${id}`);
     else if (m === "puke") setTimeout(() => setHurl(id, nextHurl(id)), 150);
   });
+}
+
+// ---------- 🎬 media center: switch screens, movies in VLC (agent/mc_agent.py on the Windows PC) ----------
+let MC = null, mcOn = false, movies = [], mvSort = "az", mvPlayingId = null, mvVolTouched = 0, mvDrag = false;
+try { mvSort = localStorage.getItem("ytr-mvsort") || "az"; } catch {}
+const MV_EMOJI = [[/shark|jaws|sea|ocean|fish|whale/i, "🦈"], [/alien|space|star|planet|mars|galaxy|trek|wars|interstellar|gravity/i, "👽"],
+  [/ghost|haunt|conjuring|exorcis|poltergeist/i, "👻"], [/zombie|dead|undead/i, "🧟"], [/christmas|santa|elf|grinch|holiday/i, "🎄"],
+  [/dog|puppy|lassie|marley/i, "🐕"], [/cat\b|cats|garfield/i, "🐈"], [/dino|jurassic/i, "🦖"], [/war|soldier|battle|platoon|ryan/i, "💥"],
+  [/love|wedding|romance|notebook|bride/i, "💘"], [/car|fast|furious|race|cars|drive/i, "🏎️"], [/robot|terminator|matrix|cyber|tron/i, "🤖"],
+  [/king|queen|prince|castle|dragon|ring|hobbit|wizard|potter/i, "🐉"], [/cowboy|west|django|outlaw|tombstone/i, "🤠"],
+  [/pirate|treasure|caribbean/i, "🏴‍☠️"], [/heist|ocean's|money|bank|wolf of/i, "💰"], [/killer|murder|scream|saw|psycho|halloween/i, "🔪"],
+  [/monster|godzilla|kong/i, "🦍"], [/spider/i, "🕷️"], [/bat|joker|dark knight/i, "🦇"], [/toy|story|pixar|nemo|shrek/i, "🧸"],
+  [/office|space|lebowski|comedy|anchorman|dumb/i, "🤪"], [/ship|titanic|boat/i, "🚢"], [/ski|snow|frozen|ice/i, "❄️"]];
+const MV_FALLBACK = ["🎞️", "🍿", "🎭", "🎬", "📽️", "🎟️"];
+function hashStr(t) { let h = 2166136261; for (const c of t) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0; }
+function mvEmoji(t) { const m = MV_EMOJI.find(([re]) => re.test(t)); return m ? m[1] : MV_FALLBACK[hashStr(t) % MV_FALLBACK.length]; }
+function mvPosterStyle(m) {
+  if (m.art) return `background-image:url('/api/mc/art?id=${encodeURIComponent(m.id)}')`;
+  const h = hashStr(m.title) % 360;
+  return `background:linear-gradient(160deg,hsl(${h},55%,32%),hsl(${(h + 40) % 360},60%,12%))`;
+}
+function posterHTML(m, cls = "pst") {
+  const prog = !m.done && m.len && m.pos > 30 ? `<div class="wbar"><i style="width:${Math.min(100, m.pos / m.len * 100)}%"></i></div>` : "";
+  const now = m.id === mvPlayingId ? `<span class="now"><span class="eq"><i></i><i></i><i></i></span>ON</span>` : "";
+  const seen = m.done ? `<span class="seen">✓ SEEN</span>` : "";
+  const gen = m.art ? "" : `<div class="e">${mvEmoji(m.title)}</div><div class="gt">${esc(m.title)}</div>`;
+  return `<div class="${cls}${m.art ? "" : " gen"}" style="${mvPosterStyle(m)}">${gen}${now}${seen}${prog}</div>`;
+}
+function mvTile(m) {
+  return `<div class="mv${m.done ? " done" : ""}${m.id === mvPlayingId ? " playing" : ""}" data-mv="${esc(m.id)}">${posterHTML(m)}
+    <div class="nm">${esc(m.title)}</div><div class="yr">${m.year || "&nbsp;"}</div></div>`;
+}
+
+async function mcPoll() {
+  try { MC = await api("/api/mc/status"); } catch { MC = null; }
+  const on = !!(MC && MC.enabled);
+  if (on !== mcOn) {
+    mcOn = on;
+    document.querySelectorAll(".mc-tab").forEach(b => b.classList.toggle("hidden", !on));
+    SWIPE_ORDER = on ? ["search", "player", "movies", "subs", "later", "history"] : ["search", "player", "subs", "later", "history"];
+    if (!on && tab === "movies") setTab("search");
+  }
+  drawScreens(); drawMvNow();
+}
+setInterval(() => { if (!document.hidden && (mcOn || !MC)) mcPoll(); }, 2000);
+setInterval(() => { if (!document.hidden && !mcOn) mcPoll(); }, 60e3);  // notice when it gets set up elsewhere
+mcPoll();
+
+function drawScreens() {
+  $("scrCard").classList.toggle("hidden", !mcOn);
+  if (!mcOn) return;
+  const off = !MC.online;
+  $("scrOff").classList.toggle("hidden", !off);
+  $("scrOff").textContent = off ? `⚠ ${MC.error || "Can't reach the media center"}` : "";
+  $("scrHost").textContent = MC.hostname || "";
+  const list = MC.screens || [];
+  const key = JSON.stringify(list.map(s => [s.name, s.front, s.running, s.label])) + off;
+  if ($("scrBtns")._k === key) return;
+  $("scrBtns")._k = key;
+  $("scrBtns").innerHTML = list.map(s => `<button class="scr-btn mc${s.front ? " on" : ""}${s.running ? "" : " off"}" data-scr="${esc(s.name)}" ${off ? "disabled" : ""}>
+    <span class="ic">${esc(s.icon || "🖥️")}</span>${esc(s.label)}<span class="st">${s.front ? "on screen" : s.running ? "ready" : "not open"}</span></button>`).join("");
+}
+const SHUSH = ["YouTube paused. 🤫", "Shh, YouTube. Movie time. 🤫", "YouTube's been told to hush. 🤐"];
+const pick = a => a[Math.floor(Math.random() * a.length)];
+$("scrBtns").addEventListener("click", async ev => {
+  const b = ev.target.closest("[data-scr]"); if (!b) return;
+  b.classList.remove("zap"); void b.offsetWidth; b.classList.add("zap");
+  b.querySelector(".st").innerHTML = '<span class="spinner"></span>';
+  try {
+    const r = await api(`/api/mc/focus/${b.dataset.scr}`, {});
+    MC = { ...MC, ...r, enabled: true, online: true };
+    if (r.paused_youtube) toast(pick(SHUSH));
+    else if (!r.ok) toast("Windows was stubborn about switching. Try once more?");
+  } catch (e) { toast(e.message); }
+  $("scrBtns")._k = ""; drawScreens(); drawMvNow();
+});
+const PANIC = ["🙈 Everything stopped.", "🙈 Silence. Glorious silence.", "🙈 Freeze! Nobody move.", "🙈 Paused. Who's at the door?"];
+$("panicBtn").onclick = async () => {
+  try { await api("/api/mc/panic", {}); toast(pick(PANIC)); document.body.animate([{ filter: "brightness(2)" }, { filter: "none" }], 350); setTimeout(poll, 300); mcPoll(); }
+  catch (e) { toast(e.message); }
+};
+
+// ---------- now showing (VLC) ----------
+function mvNowTime() {
+  const v = MC && MC.vlc; if (!v) return 0;
+  let t = v.time || 0;
+  if (v.state === "playing" && MC.time) t += Math.max(0, Date.now() / 1000 - MC.time);
+  return Math.min(t, v.length || t);
+}
+function drawMvNow() {
+  const v = mcOn && MC && MC.online ? MC.vlc : null;
+  const has = !!(v && v.state && v.state !== "stopped" && v.length);
+  const newId = has ? v.key || v.id || null : null;
+  if (newId !== mvPlayingId) { mvPlayingId = newId; if (movies.length) drawMovies(); }
+  $("mvNowCard").classList.toggle("hidden", !has);
+  if (!has) return;
+  const m = movies.find(x => x.id === mvPlayingId) || { title: v.title || "Something good", art: false, id: "" };
+  const pst = $("mvNowPst");
+  const k = m.id + m.art;
+  if (pst._k !== k) { pst._k = k; pst.setAttribute("style", mvPosterStyle(m)); pst.textContent = m.art ? "" : mvEmoji(m.title); }
+  $("mvNowTitle").textContent = m.title || v.title;
+  $("mvNowSub").textContent = [m.year, v.state === "paused" ? "⏸ Paused" : "▶ Playing", MC.front !== "movies" ? "(not on screen)" : ""].filter(Boolean).join(" · ");
+  $("mvShow").classList.toggle("hidden", MC.front === "movies");
+  if (!mvDrag) {
+    const t = mvNowTime();
+    $("mvFill").style.width = `${Math.min(100, t / v.length * 100)}%`;
+    $("mvCur").textContent = fmt(t); $("mvDur").textContent = `-${fmt(v.length - t)}`;
+  }
+  $("mvPlayIcon").innerHTML = v.state === "playing" ? PAUSE : PLAY;
+  if (Date.now() - mvVolTouched > 1500) { $("mvVol").value = v.volume; $("mvVolNum").textContent = v.volume + "%"; }
+  $("mvSubs").disabled = !(v.subtitles || []).length;
+  $("mvAudio").disabled = (v.audio || []).length < 2;
+}
+setInterval(() => { if (mcOn && MC?.vlc?.state === "playing" && !document.hidden) drawMvNow(); }, 500);
+async function vlcCmd(cmd, val) {
+  try { const v = await api(`/api/mc/vlc/${cmd}`, val == null ? {} : { val }); if (MC && v) { MC.vlc = { ...MC.vlc, ...v }; MC.time = Date.now() / 1000; } drawMvNow(); }
+  catch (e) { toast(e.message); }
+}
+$("mvPlay").onclick = () => vlcCmd("toggle");
+document.querySelectorAll("[data-mvskip]").forEach(b => b.onclick = () => vlcCmd("skip", Number(b.dataset.mvskip)));
+$("mvStop").onclick = async () => { await vlcCmd("stop"); toast("🎬 That's a wrap."); loadMovies(); };
+$("mvShow").onclick = () => {
+  const b = $("scrBtns").querySelector('[data-scr="movies"]');
+  if (b) b.click(); else api("/api/mc/focus/movies", {}).then(mcPoll).catch(e => toast(e.message));
+};
+$("mvBar").addEventListener("click", ev => {
+  const v = MC?.vlc; if (!v?.length) return;
+  const r = $("mvBar").getBoundingClientRect();
+  vlcCmd("seek", Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)) * v.length);
+});
+let mvVolTimer;
+$("mvVol").addEventListener("input", () => {
+  mvVolTouched = Date.now(); $("mvVolNum").textContent = $("mvVol").value + "%";
+  clearTimeout(mvVolTimer); mvVolTimer = setTimeout(() => vlcCmd("volume", Number($("mvVol").value)), 150);
+});
+function trackSheet(kind) {
+  const v = MC?.vlc; if (!v) return;
+  const list = kind === "subtitle" ? [{ id: -1, label: "Off" }, ...(v.subtitles || [])] : v.audio || [];
+  openSheet(`<div class="sheet-title">${kind === "subtitle" ? "💬 Subtitles" : "🔊 Audio track"}</div>
+    <div class="sheet-list">${list.map(t => `<button data-trk="${t.id}">${esc(t.label)}</button>`).join("")}</div>
+    <p class="small muted">VLC doesn't say which one is on, so pick and see.</p>`);
+  $("sheetBox").querySelectorAll("[data-trk]").forEach(b => b.onclick = () => { closeSheet(); vlcCmd(kind, Number(b.dataset.trk)); });
+}
+$("mvSubs").onclick = () => trackSheet("subtitle");
+$("mvAudio").onclick = () => trackSheet("audio");
+
+// ---------- the movie shelf ----------
+async function loadMovies(refresh = false) {
+  if (!mcOn) return;
+  if (!movies.length || refresh) { $("mvStatus").classList.remove("hidden"); $("mvStatus").textContent = refresh ? "Rummaging through the shelves…" : "Loading movies…"; }
+  try {
+    const r = await api(`/api/mc/movies${refresh ? "?refresh=true" : ""}`);
+    movies = r.movies || []; mvPlayingId = r.playing || mvPlayingId;
+    $("mvStatus").classList.toggle("hidden", !!movies.length);
+    $("mvStatus").textContent = movies.length ? "" : `No movies found in ${(r.folders || []).join(", ")}. Change movie_folders in the agent's config.json.`;
+    drawMovies(); drawMvNow();
+  } catch (e) { $("mvStatus").classList.remove("hidden"); $("mvStatus").textContent = e.message; }
+}
+function drawMovies() {
+  const q = $("mvQ").value.trim().toLowerCase();
+  let list = movies.filter(m => !q || m.title.toLowerCase().includes(q) || String(m.year || "").includes(q));
+  if (mvSort === "new") list = [...list].sort((a, b) => b.added - a.added);
+  else if (mvSort === "unseen") list = list.filter(m => !m.done);
+  else if (mvSort === "year") list = [...list].sort((a, b) => (b.year || 0) - (a.year || 0) || a.title.localeCompare(b.title));
+  $("mvGrid").innerHTML = list.map(mvTile).join("") || (movies.length ? `<div class="when">Nothing matches "${esc(q)}".</div>` : "");
+  $("mvCount").textContent = movies.length ? `Movies (${list.length === movies.length ? movies.length : `${list.length} of ${movies.length}`})` : "Movies";
+  const cont = movies.filter(m => !m.done && m.pos > 60 && m.len).sort((a, b) => b.last - a.last).slice(0, 12);
+  $("mvContCard").classList.toggle("hidden", !cont.length || !!q);
+  $("mvCont").innerHTML = cont.map(mvTile).join("");
+  document.querySelectorAll("[data-mvsort]").forEach(b => b.classList.toggle("on", b.dataset.mvsort === mvSort));
+}
+$("mvQ").addEventListener("input", drawMovies);
+document.querySelectorAll("[data-mvsort]").forEach(b => b.onclick = () => { mvSort = b.dataset.mvsort; try { localStorage.setItem("ytr-mvsort", mvSort); } catch {} drawMovies(); });
+$("mvRefresh").onclick = () => loadMovies(true);
+document.addEventListener("click", ev => { const t = ev.target.closest("[data-mv]"); if (t) movieSheet(t.dataset.mv); });
+
+function movieSheet(id) {
+  const m = movies.find(x => x.id === id); if (!m) return;
+  const resume = !m.done && m.pos > 30;
+  const gb = (m.size / 1e9).toFixed(1);
+  openSheet(`<div style="display:flex;gap:14px;margin-bottom:14px">${posterHTML(m, "poster-big")}
+      <div style="min-width:0"><div class="title" style="font-size:18px">${esc(m.title)}</div>
+        <div class="author">${[m.year, `${gb} GB`].filter(Boolean).join(" · ")}</div>
+        ${m.len ? `<div class="author">${fmt(m.len)} long</div>` : ""}
+        ${m.done ? `<div class="author" style="color:#6ee7a8">✓ Seen it${m.plays > 1 ? ` (${m.plays} times)` : ""}</div>` : resume ? `<div class="author">Stopped at ${fmt(m.pos)}</div>` : ""}
+        ${m.folder ? `<div class="when" style="margin-top:6px">📁 ${esc(m.folder)}</div>` : ""}</div></div>
+    <div class="menu-list">
+      <button id="mvGo" class="primary"><span class="i">▶</span>${resume ? `Resume from ${fmt(m.pos)}` : m.id === mvPlayingId ? "Playing now (start again)" : "Play it"}</button>
+      ${resume ? `<button id="mvFromStart"><span class="i">↺</span>Start over</button>` : ""}
+      <button id="mvSeen"><span class="i">${m.done ? "↩" : "✓"}</span>${m.done ? "Mark as not seen" : "Mark as seen"}</button>
+    </div>`);
+  $("mvGo").onclick = () => playMovie(m, false);
+  if ($("mvFromStart")) $("mvFromStart").onclick = () => playMovie(m, true);
+  $("mvSeen").onclick = async () => {
+    closeSheet();
+    try { await api("/api/mc/watched", { id: m.id, done: !m.done }); m.done = !m.done; if (!m.done) m.pos = 0; drawMovies();
+      toast(m.done ? "✓ Seen it. Another one for the books." : "Fresh as new. 🍿"); } catch (e) { toast(e.message); }
+  };
+}
+async function playMovie(m, fromStart) {
+  closeSheet();
+  curtains(m.title);
+  try {
+    const r = await api("/api/mc/play", { id: m.id, from_start: fromStart });
+    MC = { ...MC, ...r, enabled: true, online: true }; mvPlayingId = r.id;
+    if (r.paused_youtube) setTimeout(() => toast(pick(SHUSH)), 2600);
+    drawMovies(); drawMvNow(); window.scrollTo({ top: 0, behavior: "smooth" });
+  } catch (e) { toast(e.message); }
+}
+/** 🎬 Red velvet curtains, a marquee, and popcorn. Absolutely necessary. */
+function curtains(title) {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const el = document.createElement("div"); el.className = "curtain";
+  let corn = "";
+  for (let i = 0; i < 26; i++) {
+    corn += `<span class="corn" style="--x:${Math.random() * 100}vw;--sz:${18 + Math.random() * 22}px;--dur:${1.4 + Math.random() * 1.2}s;--delay:${.5 + Math.random() * .9}s;--h:-${45 + Math.random() * 45}vh;--spin:${(Math.random() * 2 - 1) * 720}deg">${i % 7 ? "🍿" : "🎟️"}</span>`;
+  }
+  el.innerHTML = `<div class="cl"></div><div class="cr"></div><div class="valance"></div>
+    <div class="sign"><div class="ns">★ NOW SHOWING ★</div><div class="nt">${esc(title)}</div></div>${corn}`;
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 3600);
+}
+// 🎲 can't decide? the slot machine decides
+$("mvSurprise").onclick = () => {
+  const pool = movies.filter(m => !m.done);
+  const from = pool.length ? pool : movies;
+  if (!from.length) { toast("No movies to pick from yet."); return; }
+  const winner = from[Math.floor(Math.random() * from.length)];
+  openSheet(`<div class="sheet-title">🎲 Tonight's feature is…</div><div id="slot" class="slot"><div id="reel" class="reel spin"></div></div>
+    <div class="row mt hidden" id="slotBtns"><button id="slotAgain">🎲 Nope, again</button><button id="slotGo" class="primary">▶ Roll film</button></div>`);
+  let n = 0, delay = 40;
+  const spinIt = () => {
+    if (!$("reel")) return;
+    if (delay > 320) {
+      $("reel").classList.remove("spin"); $("reel").textContent = `${mvEmoji(winner.title)} ${winner.title}`;
+      $("slot").classList.add("win"); $("slotBtns").classList.remove("hidden");
+      $("slotAgain").onclick = () => $("mvSurprise").onclick();
+      $("slotGo").onclick = () => playMovie(winner, false);
+      return;
+    }
+    $("reel").textContent = from[(n++ * 7 + Math.floor(Math.random() * from.length)) % from.length].title;
+    delay *= 1.12; setTimeout(spinIt, delay);
+  };
+  spinIt();
+};
+
+// ---------- ⚙ Media center settings ----------
+async function drawMcSettings() {
+  let c = {};
+  try { c = await api("/api/mc/config"); } catch {}
+  $("mcUrl").value = c.url || "";
+  $("mcKey").placeholder = c.has_key ? "•••••• (saved; type a new one to change it)" : "Agent key (install.ps1 shows it)";
+  await mcPoll();
+  drawMcStatus();
+}
+function drawMcStatus() {
+  const msg = $("mcMsg");
+  if (!MC?.enabled) { msg.textContent = "Not set up yet."; $("mcMap").classList.add("hidden"); return; }
+  if (!MC.online) { msg.innerHTML = `<span class="neg">⚠ ${esc(MC.error || "Can't reach it")}</span>`; $("mcMap").classList.add("hidden"); return; }
+  msg.innerHTML = `✅ Connected to <b>${esc(MC.hostname || "the media center")}</b> · agent v${MC.version}` +
+    (MC.agent_update ? ` <button id="mcUpd" class="updpill" style="margin-left:6px">↑ Update agent to v${MC.bundled_version}</button>` : "");
+  if ($("mcUpd")) $("mcUpd").onclick = async () => {
+    $("mcUpd").disabled = true; $("mcUpd").textContent = "Updating…";
+    try { await api("/api/mc/agent-update", {}); toast("Agent updated. It's restarting…"); setTimeout(drawMcSettings, 4000); } catch (e) { toast(e.message); drawMcStatus(); }
+  };
+  $("mcMap").classList.remove("hidden");
+  $("mcMap").innerHTML = `<div class="small" style="font-weight:600;margin-bottom:4px">Which window is which</div>` +
+    (MC.screens || []).map(s => `<div class="scr-map"><span style="font-size:18px">${esc(s.icon)}</span>
+      <div class="sm-x"><div><b>${esc(s.label)}</b> ${s.running ? "✓" : `<span class="muted">(not open)</span>`}</div>
+        <div class="muted">${esc(s.exe || "any app")}${s.title ? ` · title has "${esc(s.title)}"` : ""}</div></div>
+      <button data-pickscr="${esc(s.name)}">Pick window</button></div>`).join("");
+  $("mcMap").querySelectorAll("[data-pickscr]").forEach(b => b.onclick = () => pickWindow(b.dataset.pickscr));
+}
+$("mcSave").onclick = async () => {
+  $("mcSave").disabled = true; $("mcMsg").textContent = "Knocking on the media center's door…";
+  try {
+    await api("/api/mc/config", { url: $("mcUrl").value, key: $("mcKey").value });
+    $("mcKey").value = ""; toast("🎬 Media center connected!");
+    await drawMcSettings();
+  } catch (e) { $("mcMsg").innerHTML = `<span class="neg">⚠ ${esc(e.message)}</span>`; }
+  finally { $("mcSave").disabled = false; }
+};
+async function pickWindow(name) {
+  const s = (MC.screens || []).find(x => x.name === name) || { label: name };
+  let wins = [];
+  try { wins = await api("/api/mc/windows"); } catch (e) { toast(e.message); return; }
+  openSheet(`<div class="sheet-title">Which window is <b>${esc(s.label)}</b>?</div>
+    <p class="small muted" style="margin-top:-6px">Open it on the media center first if it's not in the list.</p>
+    <div>${wins.map((w, i) => `<button class="win-row" data-wi="${i}"><div class="wx"><div><b>${esc(w.title)}</b></div><div class="muted small">${esc(w.exe)}${w.front ? " · in front" : ""}</div></div></button>`).join("") || `<div class="when">No windows found.</div>`}</div>
+    <div id="winForm" class="hidden mt">
+      <div class="small">App: <b id="wfExe"></b></div>
+      <div class="small muted mt">Only if two screens use the same browser: a word from the window title that tells them apart</div>
+      <input id="wfTitle" type="text" class="mt" placeholder="e.g. YouTube TV (leave blank to match the app)">
+      <div class="row mt"><button id="wfSave" class="primary">Save</button></div>
+    </div>`);
+  let chosen = null;
+  $("sheetBox").querySelectorAll("[data-wi]").forEach(b => b.onclick = () => {
+    chosen = wins[Number(b.dataset.wi)];
+    $("sheetBox").querySelectorAll("[data-wi]").forEach(x => x.classList.toggle("on-later", x === b));
+    $("winForm").classList.remove("hidden"); $("wfExe").textContent = chosen.exe;
+    const twin = wins.some(w => w !== chosen && w.exe === chosen.exe) || (MC.screens || []).some(x => x.name !== name && x.exe === chosen.exe);
+    $("wfTitle").value = twin ? chosen.title.split(/ [-–—|] /).slice(-2, -1)[0] || chosen.title : "";
+  });
+  $("wfSave").onclick = async () => {
+    try { MC = { ...MC, ...(await api(`/api/mc/screens/${name}`, { exe: chosen.exe, title: $("wfTitle").value.trim() })) };
+      closeSheet(); toast(`${s.icon || ""} ${s.label} is now "${chosen.exe}". Got it.`); $("scrBtns")._k = ""; drawScreens(); drawMcStatus(); }
+    catch (e) { toast(e.message); }
+  };
 }
 
 // pinned tab bar: add a shadow once it's stuck to the top

@@ -3,3 +3,8 @@ venv/
 .venv/
 __pycache__/
 *.pyc
+agent/config.json
+agent/watched.json
+agent/agent.log
+agent/*.bak
+agent/venv/

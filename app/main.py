@@ -19,6 +19,7 @@ from typing import Optional
 from .lounge import LoungeManager
 from .search import search as yt_search
 from .channels import _short_views, debug_live, get_channel, resolve_channel, subs_feed, video_details
+from . import mc
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("pyytlounge").setLevel(logging.WARNING)
@@ -39,6 +40,8 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="YT Buddy", lifespan=lifespan)
+mc.mgr = mgr
+app.include_router(mc.router)  # the media center agent: switch screens, movies in VLC
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 VID_RE = re.compile(r"(?:v=|youtu\.be/|shorts/|live/|embed/)([A-Za-z0-9_-]{11})")
