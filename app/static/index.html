@@ -2085,11 +2085,11 @@ function drawScreens() {
   $("scrOff").textContent = off ? `⚠ ${MC.error || "Can't reach the media center"}` : "";
   $("scrHost").textContent = MC.hostname || "";
   const list = MC.screens || [];
-  const key = JSON.stringify(list.map(s => [s.name, s.front, s.running, s.label])) + off;
+  const key = JSON.stringify(list.map(s => [s.name, s.front, s.running, s.label, s.muted])) + off;
   if ($("scrBtns")._k === key) return;
   $("scrBtns")._k = key;
   $("scrBtns").innerHTML = list.map(s => `<button class="scr-btn mc${s.front ? " on" : ""}${s.running ? "" : " off"}" data-scr="${esc(s.name)}" ${off ? "disabled" : ""}>
-    <span class="ic">${esc(s.icon || "🖥️")}</span>${esc(s.label)}<span class="st">${s.front ? "on screen" : s.running ? "ready" : "not open"}</span></button>`).join("");
+    <span class="ic">${esc(s.icon || "🖥️")}</span>${esc(s.label)}<span class="st">${s.front ? "on screen" : !s.running ? "not open" : s.muted ? "muted 🔇" : "ready"}</span></button>`).join("");
 }
 const SHUSH = ["YouTube paused. 🤫", "Shh, YouTube. Movie time. 🤫", "YouTube's been told to hush. 🤐"];
 const pick = a => a[Math.floor(Math.random() * a.length)];

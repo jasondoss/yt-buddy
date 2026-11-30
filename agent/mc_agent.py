@@ -37,7 +37,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-VERSION = 2  # bump when this file changes, so YT Buddy offers to push the new one
+VERSION = 3  # bump when this file changes, so YT Buddy offers to push the new one
 
 HERE = Path(__file__).resolve().parent
 CONFIG_FILE = Path(os.environ.get("MC_AGENT_CONFIG", HERE / "config.json"))
@@ -62,6 +62,7 @@ DEFAULTS: dict[str, Any] = {
     "vlc_path": "",              # blank = look in the usual Program Files spots
     "vlc_http_port": 8096,       # VLC's own web interface, only on 127.0.0.1
     "pause_movie_on_switch": True,
+    "mute_hidden": ["youtube", "yttv"],  # screens to mute (Windows volume mixer) whenever they're not in front
     "screens": {
         "youtube": {"label": "YouTube", "icon": "▶️", "exe": "chrome.exe", "title": "",
                     "launch": ["chrome.exe", "--start-fullscreen", "https://www.youtube.com/tv"]},
@@ -365,6 +366,56 @@ class VLC:
 VLC_ = VLC()
 
 
+# ---------------------------------------------------------------- muting (YouTube TV has no pause button we can reach)
+MUTED: dict[str, bool] = {}
+
+
+def _ensure_pycaw() -> None:
+    """pycaw talks to the Windows volume mixer. Older installs don't have it, so fetch it once."""
+    if not IS_WIN:
+        return
+    try:
+        import pycaw  # noqa: F401
+    except ImportError:
+        log.info("Installing pycaw for muting")
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check", "pycaw"],
+                       capture_output=True, creationflags=0x08000000)  # CREATE_NO_WINDOW
+
+
+def set_mute(name: str, mute: bool) -> bool:
+    exe = (CFG["screens"].get(name) or {}).get("exe", "").lower()
+    if not IS_WIN or not exe:
+        MUTED[name] = mute
+        return False
+    try:
+        import comtypes
+        from pycaw.pycaw import AudioUtilities
+    except ImportError:
+        return False
+    comtypes.CoInitialize()
+    hit = False
+    for sess in AudioUtilities.GetAllSessions():
+        try:
+            if sess.Process and sess.Process.name().lower() == exe:
+                sess.SimpleAudioVolume.SetMute(1 if mute else 0, None)
+                hit = True
+        except Exception:
+            pass
+    MUTED[name] = mute
+    return hit
+
+
+def apply_mutes(front: str) -> None:
+    """Whatever's on screen gets sound; the other screens in mute_hidden get hushed."""
+    on_exe = (CFG["screens"].get(front) or {}).get("exe", "").lower()
+    for name in CFG.get("mute_hidden", []):
+        exe = (CFG["screens"].get(name) or {}).get("exe", "").lower()
+        if name == front:
+            set_mute(name, False)
+        elif exe and exe != on_exe:  # never mute the browser we're switching to (same app = same mixer slot)
+            set_mute(name, True)
+
+
 def _poll_progress() -> None:
     """Every few seconds, note how far into the movie we are (for resume + "watched")."""
     while True:
@@ -473,6 +524,7 @@ def resolve(mid: str) -> Path:
 # ---------------------------------------------------------------- API
 @asynccontextmanager
 async def lifespan(_app):
+    threading.Thread(target=_ensure_pycaw, daemon=True).start()
     threading.Thread(target=_poll_progress, daemon=True).start()
     threading.Thread(target=scan, daemon=True).start()
     log.info("YT Buddy agent v%s listening on port %s", VERSION, CFG["port"])
@@ -493,7 +545,8 @@ def screens_out(wins: list[dict]) -> list[dict]:
         w = find_window(name, wins)
         out.append({"name": name, "label": s.get("label", name), "icon": s.get("icon", ""),
                     "exe": s.get("exe", ""), "title": s.get("title", ""), "running": bool(w),
-                    "front": bool(w and w["front"]), "window": w["title"] if w else None})
+                    "front": bool(w and w["front"]), "window": w["title"] if w else None,
+                    "muted": MUTED.get(name, False)})
     return out
 
 
@@ -561,6 +614,7 @@ def focus(name: str):
     if not w:
         raise HTTPException(404, f"{screen.get('label', name)} isn't open" + ("" if screen.get("launch") else " (and there's no launch command for it)"))
     ok = WIN.focus(w["hwnd"])
+    apply_mutes(name)
     if name == "movies":
         VLC_.call("pl_forceresume")
     return {"ok": ok, **status()}
@@ -602,6 +656,7 @@ def play(b: PlayBody):
     w = WATCHED.data.get(mid) or {}
     start = None if b.from_start or w.get("done") else w.get("pos")
     WATCHED.started(mid)
+    apply_mutes("movies")
     VLC_.play(path, mid, start)
     return {"id": mid, "resumed_at": start, **status()}
 
