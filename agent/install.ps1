@@ -9,6 +9,15 @@ $Dir    = Join-Path $env:LOCALAPPDATA "YTBuddyAgent"
 $Port   = 8095
 
 function Say($m) { Write-Host "==> $m" -ForegroundColor Cyan }
+# Windows PowerShell turns anything a program writes to stderr (even a harmless warning) into a fatal error,
+# so run programs with that switched off and check their exit codes instead.
+function Run { param([scriptblock]$Cmd, [string]$What)
+  $old = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+  try { $out = & $Cmd 2>&1 | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } } finally { $ErrorActionPreference = $old }
+  if ($LASTEXITCODE -ne 0) { throw "$What failed (exit code $LASTEXITCODE)" }
+  return $out
+}
+$env:PYTHONWARNINGS = "ignore"
 New-Item -ItemType Directory -Force -Path $Dir | Out-Null
 
 # --- Python
@@ -40,9 +49,9 @@ Get-CimInstance Win32_Process -Filter "Name like 'python%'" | Where-Object { $_.
 
 Say "Installing Python packages"
 $venv = Join-Path $Dir "venv"
-if (-not (Test-Path (Join-Path $venv "Scripts\python.exe"))) { & cmd /c "$py -m venv `"$venv`"" }
-& (Join-Path $venv "Scripts\python.exe") -m pip install -q --upgrade pip
-& (Join-Path $venv "Scripts\python.exe") -m pip install -q -r (Join-Path $Dir "requirements.txt")
+$vpy = Join-Path $venv "Scripts\python.exe"
+if (-not (Test-Path $vpy)) { Run { cmd /c "$py -m venv `"$venv`"" } "Making the Python environment" | Out-Null }
+Run { & $vpy -m pip install -q --disable-pip-version-check -r (Join-Path $Dir "requirements.txt") } "Installing packages" | Out-Null
 
 # --- first-time settings
 $cfg = Join-Path $Dir "config.json"
@@ -51,7 +60,7 @@ if (-not (Test-Path $cfg)) {
   if (-not $movies) { $movies = "D:\Movies" }
   @{ movie_folders = @($movies.Trim('"')) } | ConvertTo-Json | Set-Content -Encoding UTF8 $cfg
 }
-$key = (& (Join-Path $venv "Scripts\python.exe") (Join-Path $Dir "mc_agent.py") --show-key | Select-Object -Last 1).Trim()
+$key = ((Run { & $vpy (Join-Path $Dir "mc_agent.py") --show-key } "Reading the agent key") | Select-Object -Last 1).ToString().Trim()
 
 # --- firewall: only let your network in
 $rule = "YT Buddy agent"

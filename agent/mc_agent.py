@@ -25,15 +25,19 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import warnings
 from base64 import b64encode
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Optional
+
+warnings.filterwarnings("ignore")  # Windows PowerShell treats any warning on stderr as a fatal error
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-VERSION = 1  # bump when this file changes, so YT Buddy offers to push the new one
+VERSION = 2  # bump when this file changes, so YT Buddy offers to push the new one
 
 HERE = Path(__file__).resolve().parent
 CONFIG_FILE = Path(os.environ.get("MC_AGENT_CONFIG", HERE / "config.json"))
@@ -424,7 +428,9 @@ def scan(force: bool = False) -> list[dict]:
             log.warning("Movie folder not found: %s", root)
             continue
         for dirpath, dirs, files in os.walk(rootp):
-            dirs[:] = [d for d in dirs if not d.startswith(".") and d.lower() not in ("sample", "samples", "extras", "featurettes")]
+            dirs[:] = [d for d in dirs if not d.startswith((".", "$")) and d.lower() not in
+                       ("sample", "samples", "extras", "featurettes", "system volume information", "windows",
+                        "program files", "program files (x86)", "programdata", "appdata")]
             for fn in files:
                 f = Path(dirpath) / fn
                 if f.suffix.lower() not in VIDEO_EXT or "sample" in f.stem.lower():
@@ -465,19 +471,20 @@ def resolve(mid: str) -> Path:
 
 
 # ---------------------------------------------------------------- API
-app = FastAPI(title="YT Buddy agent", version=str(VERSION))
+@asynccontextmanager
+async def lifespan(_app):
+    threading.Thread(target=_poll_progress, daemon=True).start()
+    threading.Thread(target=scan, daemon=True).start()
+    log.info("YT Buddy agent v%s listening on port %s", VERSION, CFG["port"])
+    yield
+
+
+app = FastAPI(title="YT Buddy agent", version=str(VERSION), lifespan=lifespan)
 
 
 def auth(x_agent_key: str = Header(default="")) -> None:
     if not hmac.compare_digest(x_agent_key.encode(), CFG["key"].encode()):
         raise HTTPException(401, "Wrong or missing X-Agent-Key")
-
-
-@app.on_event("startup")
-def _start() -> None:
-    threading.Thread(target=_poll_progress, daemon=True).start()
-    threading.Thread(target=scan, daemon=True).start()
-    log.info("YT Buddy agent v%s listening on port %s", VERSION, CFG["port"])
 
 
 def screens_out(wins: list[dict]) -> list[dict]:
