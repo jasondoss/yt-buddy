@@ -92,9 +92,12 @@ try {
   Write-Host "    Running (v$($st.version)). It sees: $(($st.screens | Where-Object running | ForEach-Object label) -join ', ')" -ForegroundColor Green
 } catch { Write-Host "    It didn't answer yet. Check $Dir\agent.log" -ForegroundColor Yellow }
 
-$ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike "127.*" -and $_.IPAddress -notlike "169.254.*" } | Select-Object -First 1).IPAddress
+# the adapter with a default gateway is the real network (skips VirtualBox/Hyper-V/VPN adapters)
+$ip = (Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq "Up" } |
+       Select-Object -First 1).IPv4Address.IPAddress | Select-Object -First 1
+if (-not $ip) { $ip = "<this PC's IP>" }
 Write-Host ""
-Write-Host "  All set! In YT Buddy: ⚙ -> Media center, then enter:" -ForegroundColor Green
+Write-Host "  All set! In YT Buddy: Settings (gear) -> Media center, then enter:" -ForegroundColor Green
 Write-Host "    Address:  http://${ip}:$Port"
 Write-Host "    Key:      $key"
 Write-Host ""
