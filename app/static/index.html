@@ -133,7 +133,7 @@
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   body.wide #remoteView > .tabs:not(.side-tabs) { display: none; }
   body.wide .side-tabs { display: flex; grid-column: 3; grid-row: 1; margin-bottom: 0; }
-  body.wide #tab-search, body.wide #tab-channel, body.wide #tab-settings { grid-column: 1; grid-row: 1 / 3; }
+  body.wide #tab-search, body.wide #tab-channel, body.wide #tab-settings, body.wide #tab-loved { grid-column: 1; grid-row: 1 / 3; }
   body.wide #tab-player { grid-column: 2; grid-row: 1 / 3; }
   body.wide #tab-subs, body.wide #tab-later, body.wide #tab-history { grid-column: 3; grid-row: 2; }
   body.wide #remoteView > [id^="tab-"] { overflow-y: auto; min-height: 0; padding-right: 4px; scrollbar-width: thin; scrollbar-color: #333 transparent; }
@@ -400,6 +400,19 @@
   .kebab.copied, .np-share.copied { color: #3ecf8e !important; font-size: 16px; font-weight: 800; animation: pop .35s cubic-bezier(.3,1.6,.5,1); }
   .np-actions .np-share { flex: 0 0 46px !important; padding: 8px 0; }
   .np-share.copied { background: #163a28; border-color: #1f7a4a; }
+  /* ❤️ favorites */
+  .hico { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2; vertical-align: -3px; transition: transform .15s; }
+  .heart.on .hico, .loved-btn.has .hico, .loved-h .hico { fill: #ff3b6b; stroke: #ff3b6b; }
+  .heart.on { color: #ff3b6b; }
+  .loved-btn { position: relative; }
+  .loved-btn b { position: absolute; top: -4px; right: -4px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px;
+    background: #3a2430; color: #ff9ab4; font-size: 11px; font-weight: 800; line-height: 18px; border: 2px solid var(--bg); }
+  .loved-h { display: flex; align-items: center; gap: 8px; }
+  .loved-h .hico { width: 18px; height: 18px; }
+  .np-love.on { background: #3a1a26; border-color: #7a2a44; }
+  .pump .hico { animation: pump .45s cubic-bezier(.3,1.8,.5,1); }
+  @keyframes pump { 0% { transform: scale(1); } 35% { transform: scale(1.55); } 100% { transform: scale(1); } }
+  .heart-bit { position: fixed; z-index: 95; pointer-events: none; line-height: 1; }
   .x { flex: 0 0 auto !important; width: 34px; color: var(--dim); }
 
   /* ---------- media center: screens + movies ---------- */
@@ -495,6 +508,7 @@
     <div style="display:flex;gap:8px;align-items:center">
       <button id="updPill" class="updpill hidden" title="A newer YT Buddy is on GitHub">↑ Update</button>
       <div id="pill" class="pill"><span class="dot"></span><span id="pillText">…</span></div>
+      <button id="lovedBtn" class="gear loved-btn" title="Favorites"><svg viewBox="0 0 24 24" class="hico"><path d="M12 20.6l-1.3-1.2C5.4 14.6 2 11.5 2 7.7 2 4.6 4.4 2.2 7.5 2.2c1.7 0 3.4.8 4.5 2.1 1.1-1.3 2.8-2.1 4.5-2.1 3.1 0 5.5 2.4 5.5 5.5 0 3.8-3.4 6.9-8.7 11.7L12 20.6z"/></svg><b id="lovedN" class="hidden"></b></button>
       <button id="bell" class="gear bell hidden" title="New in Subs">🔔<b id="bellN" class="hidden"></b></button>
       <button id="gear" class="gear" title="Settings">⚙</button>
     </div>
@@ -589,6 +603,18 @@
       </div>
     </div>
 
+    <div id="tab-loved" class="hidden">
+      <button id="lovedBack" class="back">‹ Back</button>
+      <div class="card">
+        <div class="sec-h"><h2 class="loved-h"><svg viewBox="0 0 24 24" class="hico"><path d="M12 20.6l-1.3-1.2C5.4 14.6 2 11.5 2 7.7 2 4.6 4.4 2.2 7.5 2.2c1.7 0 3.4.8 4.5 2.1 1.1-1.3 2.8-2.1 4.5-2.1 3.1 0 5.5 2.4 5.5 5.5 0 3.8-3.4 6.9-8.7 11.7L12 20.6z"/></svg> Favorites <span id="lovedCount" class="muted small"></span></h2></div>
+        <div class="row mt"><button id="lovedPlay" class="primary">▶ Play all</button><button id="lovedShuffle">🔀 Shuffle</button><button id="lovedQueue">+ Queue all</button></div>
+      </div>
+      <div class="card">
+        <div id="lovedList"></div>
+        <div id="lovedStatus" class="spin hidden"></div>
+      </div>
+    </div>
+
     <div id="tab-later" class="hidden">
       <div class="card">
         <div class="sec-h"><h2>Saved for later</h2>
@@ -667,6 +693,7 @@
         <div class="np-actions">
           <button id="npLater">🕒 Save for later</button>
           <button id="npPuke" class="puke-btn">🤮 Dislike</button>
+          <button id="npLove" class="np-share np-love heart" title="Favorite"><svg viewBox="0 0 24 24" class="hico"><path d="M12 20.6l-1.3-1.2C5.4 14.6 2 11.5 2 7.7 2 4.6 4.4 2.2 7.5 2.2c1.7 0 3.4.8 4.5 2.1 1.1-1.3 2.8-2.1 4.5-2.1 3.1 0 5.5 2.4 5.5 5.5 0 3.8-3.4 6.9-8.7 11.7L12 20.6z"/></svg></button>
           <button id="npShare" class="np-share" title="Copy a link to this spot in the video"><svg viewBox="0 0 24 24" class="shico"><path d="M12 3l4.5 4.5-1.4 1.4L13 6.8V15h-2V6.8L8.9 8.9 7.5 7.5 12 3zM5 13h2v6h10v-6h2v8H5v-8z"/></svg></button>
         </div>
         <button id="npSkip" class="skip-btn hidden">⏭ Skip this garbage</button>
@@ -850,6 +877,8 @@ function render() {
     syncPuke($("thumb"), S.video_id, lvl);
     $("npPuke").textContent = HURL_LABEL[lvl];
     $("npSkip").classList.toggle("hidden", !lvl);
+    const loved = lovedIds.has(S.video_id);
+    $("npLove").classList.toggle("on", loved); $("npLove").title = loved ? "Unfavorite" : "Favorite";
     const lat = laterIds.has(S.video_id);
     $("npLater").textContent = lat ? "✓ Saved for later" : "🕒 Save for later";
     $("npLater").classList.toggle("on-later", lat);
@@ -933,12 +962,12 @@ document.querySelectorAll("[data-key]").forEach(b => b.onclick = () => api("/api
 
 
 // tabs: one at a time on a phone; Search | Playing | Subs/History side by side on a wide screen
-const TABS = ["search", "subs", "later", "history", "player", "channel", "settings", "movies"];
+const TABS = ["search", "subs", "later", "history", "player", "channel", "settings", "movies", "loved"];
 let SWIPE_ORDER = ["search", "player", "subs", "later", "history"];
-const LEFT = ["search", "channel", "settings"], RIGHT = ["subs", "later", "history", "movies"];
+const LEFT = ["search", "channel", "settings", "loved"], RIGHT = ["subs", "later", "history", "movies"];
 const wide = matchMedia("(min-width: 1100px)");
 let prevTab = "search", leftTab = "search", rightTab = "subs";
-const isOverlay = t => t === "channel" || t === "settings";
+const isOverlay = t => t === "channel" || t === "settings" || t === "loved";
 
 function applyLayout(anim) {
   document.body.classList.toggle("wide", wide.matches);
@@ -963,6 +992,7 @@ function setTab(t, anim) {
   if (t === "subs") { loadFavs(); loadFeed(); }
   if (t === "history") loadHist();
   if (t === "later") loadLater();
+  if (t === "loved") loadLoved();
   if (t === "settings") { drawUpd(); drawMcSettings(); }
   if (t === "movies") loadMovies();
   if (wide.matches) $("tab-" + t).scrollTop = 0; else window.scrollTo(0, 0);
@@ -1054,7 +1084,7 @@ function resultHTML(r, opts = {}) {
   return `<div class="res${opts.cls ? " " + opts.cls : ""}${seenCls}" data-id="${esc(r.id)}">
     <div class="th${r.live ? " is-live" : ""}${lvl ? " gross" : ""}${lvl > 1 ? " stinky" : ""}" style="background-image:url(${esc(thumb)})">${badge}${wtag}${wbar}${lvl ? pukeHTML(r.id, false, lvl) : ""}</div>
     <div class="info">
-      <div class="trow"><div class="t">${opts.isNew ? '<span class="new-dot" title="New since you last looked"></span>' : ""}${esc(cleanTitle(r.title) || r.id)}</div><button class="kebab" data-menu title="More">⋮</button></div>
+      <div class="trow"><div class="t">${opts.isNew ? '<span class="new-dot" title="New since you last looked"></span>' : ""}${esc(cleanTitle(r.title) || r.id)}</div><button class="kebab heart${lovedIds.has(r.id) ? " on" : ""}" data-love title="${lovedIds.has(r.id) ? "Unfavorite" : "Favorite"}"><svg viewBox="0 0 24 24" class="hico"><path d="M12 20.6l-1.3-1.2C5.4 14.6 2 11.5 2 7.7 2 4.6 4.4 2.2 7.5 2.2c1.7 0 3.4.8 4.5 2.1 1.1-1.3 2.8-2.1 4.5-2.1 3.1 0 5.5 2.4 5.5 5.5 0 3.8-3.4 6.9-8.7 11.7L12 20.6z"/></svg></button><button class="kebab" data-menu title="More">⋮</button></div>
       ${ch ? `<div class="m">${chHTML}</div>` : ""}
       ${meta ? `<div class="m${r.live && !opts.meta ? " live-m" : r.upcoming && !opts.meta ? " up-m" : ""}">${esc(meta)}</div>` : ""}
       <div class="acts"><button class="primary" data-act="play">Play</button><button data-act="queue">Queue</button>${opts.extra || ""}</div>
@@ -1138,6 +1168,7 @@ document.addEventListener("click", ev => {
   if (link) { openChannel(link.dataset.cid, link.dataset.cname); return; }
   const row = ev.target.closest(".res"); if (!row) return;
   if (ev.target.closest("[data-menu]")) { videoMenu(row.dataset.id); return; }
+  if (ev.target.closest("[data-love]")) { toggleLove(row.dataset.id, ev.target.closest("[data-love]")); return; }
   if (ev.target.closest("[data-ldel]")) { removeLater(row.dataset.id); return; }
   if (ev.target.closest("[data-hist]")) { removeHist(ev.target.closest("[data-hist]").dataset.hist); return; }
   const act = ev.target.closest("[data-act]");
@@ -1960,6 +1991,70 @@ function drawLater() {
   $("laterPlayAll").disabled = !unwatched.length;
   $("laterClear").classList.toggle("hidden", !watched.length);
 }
+// ---------- ❤️ favorite videos ----------
+var lovedIds = new Set(), lovedData = [];
+function setLoved(list) {
+  lovedData = list; lovedIds = new Set(list.map(v => v.id));
+  $("lovedN").textContent = list.length > 99 ? "99+" : list.length; $("lovedN").classList.toggle("hidden", !list.length);
+  $("lovedBtn").classList.toggle("has", list.length > 0);
+  drawLoved(); render();
+}
+async function loadLoved() { try { setLoved(await api("/api/loved")); } catch (e) { toast(e.message); } }
+function drawLoved() {
+  $("lovedList").innerHTML = lovedData.map(v => resultHTML(v, { meta: "❤️ " + ago(v.added) })).join("");
+  $("lovedCount").textContent = lovedData.length ? `${lovedData.length}` : "";
+  $("lovedStatus").textContent = "No favorites yet. Tap the ♡ on any video.";
+  $("lovedStatus").classList.toggle("hidden", lovedData.length > 0);
+  ["lovedPlay", "lovedShuffle", "lovedQueue"].forEach(id => $(id).disabled = !lovedData.length);
+  markPlaying(true);
+}
+/** Little hearts burst out of the button (or a heart breaks, when un-loving). */
+function heartBurst(btn, on) {
+  if (!btn || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const r = btn.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  const bits = on ? Array.from({ length: 9 }, (_, i) => ["❤️", "💖", "💕", "💗", "✨"][i % 5]) : ["💔"];
+  bits.forEach((e, i) => {
+    const el = document.createElement("span");
+    el.textContent = e; el.className = "heart-bit";
+    Object.assign(el.style, { left: cx + "px", top: cy + "px", fontSize: on ? `${12 + Math.random() * 10}px` : "26px" });
+    document.body.appendChild(el);
+    const a = on ? (i / bits.length) * Math.PI * 2 + Math.random() * .4 : 0, d = on ? 34 + Math.random() * 30 : 0;
+    el.animate(on ? [
+      { transform: "translate(-50%,-50%) scale(.2)", opacity: 1 },
+      { transform: `translate(calc(-50% + ${Math.cos(a) * d}px), calc(-50% + ${Math.sin(a) * d - 18}px)) scale(1)`, opacity: 1, offset: .6 },
+      { transform: `translate(calc(-50% + ${Math.cos(a) * d * 1.2}px), calc(-50% + ${Math.sin(a) * d - 40}px)) scale(.6)`, opacity: 0 },
+    ] : [
+      { transform: "translate(-50%,-50%) scale(.4)", opacity: 0 },
+      { transform: "translate(-50%,-90%) scale(1.3) rotate(-8deg)", opacity: 1, offset: .35 },
+      { transform: "translate(-50%,-50%) scale(1.1) rotate(8deg)", opacity: 1, offset: .6 },
+      { transform: "translate(-50%,20%) scale(.8) rotate(20deg)", opacity: 0 },
+    ], { duration: on ? 750 + Math.random() * 250 : 900, easing: "cubic-bezier(.2,.7,.4,1)" }).onfinish = () => el.remove();
+  });
+  btn.classList.remove("pump"); void btn.offsetWidth; btn.classList.add("pump");
+}
+async function toggleLove(id, btn = null) {
+  const on = !lovedIds.has(id), v = vidInfo[id] || { id }, cur = S?.video_id === id;
+  heartBurst(btn || (cur ? $("npLove") : null), on);
+  try {
+    setLoved(on ? await api("/api/loved", { id, title: v.title || (cur ? S.title : null), channel: v.channel || (cur ? S.author : null),
+        channel_id: v.channel_id || (cur ? S.channel_id : null), duration: v.duration || null })
+      : await api(`/api/loved/${encodeURIComponent(id)}`, null, "DELETE"));
+    document.querySelectorAll(`.res[data-id="${CSS.escape(id)}"] [data-love]`).forEach(b => { b.classList.toggle("on", on); b.title = on ? "Unfavorite" : "Favorite"; });
+    toast(on ? "❤️ Added to Favorites" : "💔 Removed from Favorites");
+  } catch (e) { toast(e.message); }
+}
+$("lovedBtn").onclick = () => tab === "loved" || (wide.matches && leftTab === "loved") ? goBack() : setTab("loved");
+$("lovedBack").onclick = goBack;
+$("npLove").onclick = () => S?.video_id && toggleLove(S.video_id, $("npLove"));
+$("lovedPlay").onclick = () => playList(lovedData, true);
+$("lovedQueue").onclick = () => playList(lovedData, false);
+$("lovedShuffle").onclick = () => {
+  const list = [...lovedData];
+  for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; }
+  playList(list, true);
+};
+loadLoved();
+
 async function toggleLater(id) {
   const v = vidInfo[id] || { id };
   try {
@@ -2011,6 +2106,7 @@ function videoMenu(id) {
     <div class="menu-list">
       ${item("play", "▶", "Play now")}
       ${item("queue", "＋", "Add to queue")}
+      ${item("love", lovedIds.has(id) ? "💔" : "❤️", lovedIds.has(id) ? "Remove from Favorites" : "Add to Favorites")}
       ${item("later", lat ? "✓" : "🕒", lat ? "Remove from Save for later" : "Save for later")}
       ${cid ? item("fav", fav ? "★" : "☆", `${fav ? "Unsave" : "Save"} channel: ${esc(ch)}`) : ""}
       ${cid ? item("chan", "📺", `Go to ${esc(ch)}`) : ""}
@@ -2024,6 +2120,7 @@ function videoMenu(id) {
     if (m === "play") sendId(id, false);
     else if (m === "queue") sendId(id, true);
     else if (m === "later") toggleLater(id);
+    else if (m === "love") toggleLove(id);
     else if (m === "fav") toggleFav(cid, v.channel, null);
     else if (m === "chan") openChannel(cid, v.channel);
     else if (m === "copy") toast(await copyText(`https://youtu.be/${id}`) ? "Link copied" : `https://youtu.be/${id}`);

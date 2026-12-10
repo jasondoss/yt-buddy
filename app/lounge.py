@@ -22,7 +22,7 @@ from pyytlounge import (
 )
 from pyytlounge.models import DpadCommand
 
-from .store import Dislikes, Favorites, History, Later
+from .store import Dislikes, Favorites, History, Later, Loved
 from .store import State as AppState
 
 log = logging.getLogger("ytbuddy")
@@ -102,6 +102,7 @@ class LoungeManager:
         self.favorites = Favorites(DATA_DIR)
         self.history = History(DATA_DIR)
         self.later = Later(DATA_DIR)
+        self.loved = Loved(DATA_DIR)
         self.state = AppState(DATA_DIR)
         self.dislikes = Dislikes(DATA_DIR)
         self.resolver = None  # set by main: async (url) -> channel id

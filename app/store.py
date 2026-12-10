@@ -179,6 +179,27 @@ class History(JsonStore):
         self.save()
 
 
+class Loved(JsonStore):
+    """❤️ favorite videos, newest first: [{id, title, channel, channel_id, duration, added}]."""
+
+    def __init__(self, data_dir: Path):
+        super().__init__(data_dir / "loved.json", [])
+
+    def has(self, vid: str) -> bool:
+        return any(v["id"] == vid for v in self.data)
+
+    def add(self, vid: str, **info: Any) -> None:
+        if self.has(vid):
+            return
+        keep = {k: info.get(k) for k in ("title", "channel", "channel_id", "duration")}
+        self.data.insert(0, {"id": vid, **keep, "added": time.time()})
+        self.save()
+
+    def remove(self, vid: str) -> None:
+        self.data = [v for v in self.data if v["id"] != vid]
+        self.save()
+
+
 class Later(JsonStore):
     """"Save for later": [{id, title, channel, channel_id, duration, added, watched}] oldest first."""
 

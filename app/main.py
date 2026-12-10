@@ -362,6 +362,27 @@ class LaterBody(BaseModel):
     duration: Optional[str] = None
 
 
+# ---------- ❤️ favorite videos ----------
+@app.get("/api/loved")
+async def loved():
+    return mgr.loved.data
+
+
+@app.post("/api/loved")
+async def add_loved(b: LaterBody):
+    vid = parse_video_id(b.id)
+    m = mgr.meta.get(vid, {})
+    mgr.loved.add(vid, title=b.title or m.get("title"), channel=b.channel or m.get("author"),
+                  channel_id=b.channel_id or m.get("channel_id"), duration=b.duration)
+    return mgr.loved.data
+
+
+@app.delete("/api/loved/{vid}")
+async def remove_loved(vid: str):
+    mgr.loved.remove(vid)
+    return mgr.loved.data
+
+
 @app.get("/api/later")
 async def later():
     return mgr.later.data
