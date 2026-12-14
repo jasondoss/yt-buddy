@@ -413,6 +413,8 @@
   .pump .hico { animation: pump .45s cubic-bezier(.3,1.8,.5,1); }
   @keyframes pump { 0% { transform: scale(1); } 35% { transform: scale(1.55); } 100% { transform: scale(1); } }
   .heart-bit { position: fixed; z-index: 95; pointer-events: none; line-height: 1; }
+  .big-toggle { font-size: 14px; color: var(--text); gap: 10px; }
+  .big-toggle input { width: 18px; height: 18px; accent-color: var(--accent); }
   .x { flex: 0 0 auto !important; width: 34px; color: var(--dim); }
 
   /* ---------- media center: screens + movies ---------- */
@@ -788,6 +790,12 @@
     <div id="tab-settings" class="hidden">
       <button id="setBack" class="back">‹ Back</button>
       <div id="updCard" class="card"><h2>Updates</h2><div class="muted small">Loading…</div></div>
+      <div class="card">
+        <h2>Background play</h2>
+        <label class="toggle big-toggle"><input id="keepTgl" type="checkbox"> Beat “Are you still watching?”</label>
+        <p class="small muted" style="margin:8px 0 0">Keeps music going when nobody's touched anything for a while. A pause in the middle of a video is never overridden.</p>
+        <p id="keepSaves" class="small" style="margin:6px 0 0"></p>
+      </div>
       <div class="card" id="mcCard">
         <h2>Media center</h2>
         <p class="small muted" style="margin-top:0">The YT Buddy agent on the Windows PC switches between YouTube, YouTube TV and movies, and plays your movies in VLC.
@@ -898,6 +906,7 @@ function render() {
   }
   drawUpNext();
   syncIcon();
+  noteRescue();
   markPlaying(S && markedState !== S.state && (markedState = S.state, true));
   $("playIcon").innerHTML = $("miniIcon").innerHTML = S.state === "playing" ? PAUSE : PLAY;
   const showMini = S.paired && has && tab !== "player" && !wide.matches;
@@ -993,7 +1002,7 @@ function setTab(t, anim) {
   if (t === "history") loadHist();
   if (t === "later") loadLater();
   if (t === "loved") loadLoved();
-  if (t === "settings") { drawUpd(); drawMcSettings(); }
+  if (t === "settings") { drawUpd(); drawMcSettings(); drawKeep(); }
   if (t === "movies") loadMovies();
   if (wide.matches) $("tab-" + t).scrollTop = 0; else window.scrollTo(0, 0);
   applyLayout(anim);
@@ -2054,6 +2063,34 @@ $("lovedShuffle").onclick = () => {
   playList(list, true);
 };
 loadLoved();
+
+// ---------- "Are you still watching?" defense ----------
+function keepSavesText(n) {
+  if (!n) return "";
+  return `😎 Saved you from “Still watching?” ${n} time${n > 1 ? "s" : ""}.` + (n >= 25 ? " YouTube is getting the hint." : "");
+}
+async function drawKeep() {
+  try {
+    const k = await api("/api/keep-playing");
+    $("keepTgl").checked = k.on; $("keepSaves").textContent = keepSavesText(k.saves);
+  } catch {}
+}
+$("keepTgl").onchange = async () => {
+  try { const k = await api("/api/keep-playing", { on: $("keepTgl").checked }); toast(k.on ? "Background play protected 💪" : "“Still watching?” defense off"); }
+  catch (e) { toast(e.message); }
+};
+// the server answered the prompt: say so
+var lastRescue = null;
+function noteRescue() {
+  const at = S?.still_watching_at;
+  if (!at || at === lastRescue) return;
+  const first = lastRescue === null;
+  lastRescue = at;
+  if (first && Date.now() / 1000 - at > 30) return;  // old news from before this page opened
+  toast(["😤 YouTube asked “Still watching?” Told it yes.", "🙄 “Are you still watching?” Yes, YouTube. Yes we are.",
+    "🎶 Nice try, YouTube. The music keeps going."][Math.floor(Math.random() * 3)] + (S.still_watching_saves > 1 ? `  (#${S.still_watching_saves})` : ""));
+  if ($("keepSaves")) $("keepSaves").textContent = keepSavesText(S.still_watching_saves);
+}
 
 async function toggleLater(id) {
   const v = vidInfo[id] || { id };

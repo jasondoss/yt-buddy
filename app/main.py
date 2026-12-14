@@ -509,6 +509,22 @@ def _version() -> Optional[dict]:
         return None
 
 
+# ---------- "Are you still watching?" defense ----------
+class KeepBody(BaseModel):
+    on: bool
+
+
+@app.get("/api/keep-playing")
+async def keep_playing():
+    return {"on": mgr.keep_playing_on(), "saves": mgr.state.get("still_watching_saves", 0)}
+
+
+@app.post("/api/keep-playing")
+async def set_keep_playing(b: KeepBody):
+    mgr.state.set("keep_playing", b.on)
+    return await keep_playing()
+
+
 @app.get("/api/update")
 async def update_status():
     if UPDATE_DIR is None:

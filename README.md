@@ -20,6 +20,7 @@ and it's a lot nicer to browse with than the YouTube app.
 - **🎬 Media center** (optional, with the Windows agent): switch the big screen between YouTube, YouTube TV and
   movies with one tap, browse your movie folder (posters, resume, "continue watching", 🎲 surprise me) and run VLC
   from your phone: pause, seek, volume, subtitles, audio track. Starting a movie pauses YouTube for you
+- **Beats "Are you still watching?"** so background music doesn't stop (⚙ → Background play)
 - **Updates itself** from GitHub: ⚙ → Updates (it also checks once a day and shows **↑ Update** when there's something new)
 
 No API key: search uses YouTube's own web endpoints, with yt-dlp as a fallback.
@@ -128,6 +129,7 @@ After editing `env`: `systemctl restart yt-buddy`. Logs: `journalctl -u yt-buddy
 | POST / DELETE | /api/dislikes/{id}[?level=2] | – (1 = 🤮, 2 = 💩) |
 | GET / DELETE | /api/history | – |
 | DELETE | /api/history/{played_at} | – |
+| GET / POST | /api/keep-playing | `{"on": true}` (beat "Are you still watching?") |
 | GET | /api/update | – (version + updater status) |
 | POST | /api/update/{check,update} | – |
 | POST | /api/reconnect, /api/unpair | – |

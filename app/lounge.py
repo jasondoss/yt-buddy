@@ -53,9 +53,11 @@ class _Listener(EventListener):
         self.mgr = mgr
 
     async def playback_state_changed(self, e: PlaybackStateEvent) -> None:
+        before = self.mgr.status.get("state")
         self.mgr._set(state=STATE_NAMES.get(e.state, "unknown"),
                       current_time=e.current_time, duration=e.duration)
         self.mgr._note_progress()
+        self.mgr._maybe_still_watching(before)
 
     async def now_playing_changed(self, e: NowPlayingEvent) -> None:
         upd: dict[str, Any] = {"state": STATE_NAMES.get(e.state, "unknown")}
@@ -104,6 +106,9 @@ class LoungeManager:
         self.later = Later(DATA_DIR)
         self.loved = Loved(DATA_DIR)
         self.state = AppState(DATA_DIR)
+        self.last_cmd = time.time()
+        self._last_poke = 0.0
+        self._rescuing = False
         self.dislikes = Dislikes(DATA_DIR)
         self.resolver = None  # set by main: async (url) -> channel id
         self.details = None  # set by main: async (video id) -> {published, published_text, views, channel_id}
@@ -159,6 +164,7 @@ class LoungeManager:
             try:
                 if self.status.get("connected"):
                     self._note_progress()
+                    await self._keepalive()
                 n += 1
                 if n % 4 == 0:  # write to disk about once a minute
                     self.history.flush()
@@ -261,7 +267,68 @@ class LoungeManager:
     def _require(self) -> YtLoungeApi:
         if not self.api or not self.api.connected():
             raise ConnectionError("Not connected to the TV page")
+        self.last_cmd = time.time()  # someone is actually using YT Buddy
         return self.api
+
+    # ---------- "Are you still watching?" ----------
+    # YouTube pauses after a long stretch with no button presses, which is exactly what background music
+    # looks like. Two defenses: a harmless poke every ~25 minutes while playing, and a rescue when the TV
+    # pauses at a video's very start or end after a long quiet stretch (that's the prompt, not a person).
+    KEEPALIVE_EVERY = 25 * 60
+    QUIET_BEFORE_RESCUE = 40 * 60
+
+    def keep_playing_on(self) -> bool:
+        return self.state.get("keep_playing", True)
+
+    async def _keepalive(self) -> None:
+        st = self.status
+        if not self.keep_playing_on() or st.get("state") != "playing" or not self.api or not self.api.connected():
+            return
+        if time.time() - max(self.last_cmd, self._last_poke) < self.KEEPALIVE_EVERY:
+            return
+        self._last_poke = time.time()
+        try:
+            vol = st.get("volume")
+            if vol is not None:
+                await self.api.set_volume(int(vol))  # same level: nothing changes, but YouTube sees activity
+            log.info("Still-watching keepalive sent")
+        except Exception:
+            log.debug("keepalive failed", exc_info=True)
+
+    def _maybe_still_watching(self, before: Optional[str]) -> None:
+        st = self.status
+        if not self.keep_playing_on() or st.get("state") != "paused" or before not in ("playing", "buffering", "ended"):
+            return
+        if time.time() - self.last_cmd < self.QUIET_BEFORE_RESCUE:
+            return  # somebody pressed something recently: this pause is theirs
+        t, d = st.get("current_time") or 0, st.get("duration") or 0
+        at_edge = t <= 10 or (d and d - t <= 10)
+        if not at_edge or st.get("live"):
+            return  # a mid-video pause is a person (from the phone app or the TV remote); leave it alone
+        if self._rescuing:
+            return
+        self._rescuing = True
+        asyncio.create_task(self._rescue())
+
+    async def _rescue(self) -> None:
+        try:
+            api = self.api
+            await asyncio.sleep(2)
+            if self.status.get("state") != "paused" or not api or not api.connected():
+                return
+            log.info("Looks like 'Are you still watching?': answering it")
+            await api.send_dpad_command(DpadCommand("ENTER"))  # the "Yes" button has focus
+            await asyncio.sleep(1.5)
+            if self.status.get("state") == "paused":
+                await api.play()
+            n = self.state.get("still_watching_saves", 0) + 1
+            self.state.set("still_watching_saves", n)
+            self._set(still_watching_at=time.time(), still_watching_saves=n)
+            self._last_poke = time.time()
+        except Exception:
+            log.warning("Still-watching rescue failed", exc_info=True)
+        finally:
+            self._rescuing = False
 
     async def command(self, name: str) -> None:
         api = self._require()
