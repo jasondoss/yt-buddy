@@ -41,7 +41,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-VERSION = 5  # bump when this file changes, so YT Buddy offers to push the new one
+VERSION = 6  # bump when this file changes, so YT Buddy offers to push the new one
 
 HERE = Path(__file__).resolve().parent
 CONFIG_FILE = Path(os.environ.get("MC_AGENT_CONFIG", HERE / "config.json"))
@@ -62,7 +62,7 @@ ART_EXT = (".jpg", ".jpeg", ".png", ".webp")
 
 # Chrome's video decoding on older Intel graphics (Gus's HD 3000) wants these; harmless elsewhere
 CHROME = ["google-chrome", "--ignore-gpu-blocklist",
-          "--enable-features=VaapiVideoDecoder,VaapiVideoDecodeLinuxGL,VaapiIgnoreDriverChecks", "--start-fullscreen"]
+          "--enable-features=VaapiVideoDecoder,VaapiVideoDecodeLinuxGL,VaapiIgnoreDriverChecks", "--start-maximized"]
 
 DEFAULTS: dict[str, Any] = {
     "port": 8095,
@@ -93,6 +93,8 @@ if not IS_WIN:
         "tv_user_agent": "Mozilla/5.0 (SMART-TV; Linux; Tizen 5.0) AppleWebKit/538.1 (KHTML, like Gecko) "
                          "Version/5.0 NativeTVAds Safari/538.1",
         "tv_chrome_profile": "",
+        # false = browser windows open maximized (minimize/restore like any window); true = fullscreen (F11 to leave)
+        "browser_fullscreen": False,
         "screens": {
             "youtube": {"label": "YouTube", "icon": "▶️", "exe": "www.youtube.com__tv", "title": "",
                         "launch": CHROME + ["--app=https://www.youtube.com/tv"]},
@@ -366,10 +368,15 @@ WIN = Fake() if FAKE else Win() if IS_WIN else X11()
 def launch_args(screen: dict) -> list[str]:
     """A screen's launch command, plus (Linux) the TV disguise for youtube.com/tv in Chrome."""
     args = list(screen.get("launch") or [])
+    if IS_WIN or not args:
+        return args
+    is_chrome = re.search(r"(google-chrome|chromium|chrome)(-stable|-browser)?$", Path(args[0]).name)
+    if is_chrome:  # older configs saved --start-fullscreen; browser_fullscreen decides now
+        args = [a for a in args if a not in ("--start-fullscreen", "--start-maximized", "--kiosk")]
+        args.append("--start-fullscreen" if CFG.get("browser_fullscreen") else "--start-maximized")
     ua = CFG.get("tv_user_agent") or ""
-    is_chrome = args and re.search(r"(google-chrome|chromium|chrome)(-stable|-browser)?$", Path(args[0]).name)
     wants_tv = any(re.search(r"youtube\.com/tv\b", a) and "tv.youtube.com" not in a for a in args)
-    if IS_WIN or not ua or not is_chrome or not wants_tv or any(a.startswith("--user-agent") for a in args):
+    if not ua or not is_chrome or not wants_tv or any(a.startswith("--user-agent") for a in args):
         return args
     extra = [f"--user-agent={ua}", "--no-first-run", "--no-default-browser-check"]
     prof = CFG.get("tv_chrome_profile") or ""
