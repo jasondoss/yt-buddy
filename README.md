@@ -64,8 +64,9 @@ prints an **address** and **key** for ⚙ → **Media center** → Connect.
   of Chrome alone. Extensions such as h264ify go in that profile separately
 - Lives in `~/.local/share/ytbuddy-agent`: `config.json`, `watched.json`, `agent.log`, and `run.sh`, which keeps it
   running (it restarts the agent after a crash or an **↑ Update agent** from YT Buddy)
-- Chrome launch flags (`launch` per screen in `config.json`) include VAAPI switches for older Intel graphics; edit freely.
-  `"gpu_video": false` takes those switches back out of every Chrome the agent starts (to compare, or if video plays black).
+- Chrome launch flags (`launch` per screen in `config.json`) can include VAAPI switches for older Intel graphics; edit freely.
+  They are off unless `"gpu_video": true` (current Chrome already uses the GPU on old Intel graphics, and the switches
+  left YouTube's TV page black on an HD 3000).
   Browser windows open maximized, so you can minimize them and get to the desktop; `"browser_fullscreen": true` in
   `config.json` opens them fullscreen instead (F11 leaves fullscreen)
 - Muting hidden screens uses `pactl` (PulseAudio or PipeWire)

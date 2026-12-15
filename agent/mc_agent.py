@@ -41,7 +41,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-VERSION = 8  # bump when this file changes, so YT Buddy offers to push the new one
+VERSION = 9  # bump when this file changes, so YT Buddy offers to push the new one
 
 HERE = Path(__file__).resolve().parent
 CONFIG_FILE = Path(os.environ.get("MC_AGENT_CONFIG", HERE / "config.json"))
@@ -98,9 +98,10 @@ if not IS_WIN:
         # false = browser windows open maximized (minimize/restore like any window); true = fullscreen (F11 to leave)
         "browser_fullscreen": False,
         "chrome_flags": VAAPI_FLAGS,
-        # false = take the video-decoding flags above back out of every Chrome we start (to compare, or if a page
-        # plays black on your graphics); chrome_flags you add yourself stay
-        "gpu_video": True,
+        # true = add the video-decoding flags above to every Chrome we start. Off by default: current Chrome already uses
+        # the GPU on Gus's old HD 3000 by itself, and the flags left YouTube's TV page black there. chrome_flags you
+        # add yourself stay either way.
+        "gpu_video": False,
         # extra environment for programs we start; LIBVA_DRIVER_NAME is also picked up from your desktop's settings
         "launch_env": {},
         "screens": {
@@ -436,7 +437,7 @@ def launch_args(screen: dict) -> list[str]:
         args = [a for a in args if a not in ("--start-fullscreen", "--start-maximized", "--kiosk")]
         args.append("--start-fullscreen" if CFG.get("browser_fullscreen") else "--start-maximized")
         args = with_chrome_flags(args, CFG.get("chrome_flags") or [])
-        if CFG.get("gpu_video") is False:
+        if not CFG.get("gpu_video"):
             args = without_vaapi(args)
     ua = CFG.get("tv_user_agent") or ""
     wants_tv = any(re.search(r"youtube\.com/tv\b", a) and "tv.youtube.com" not in a for a in args)
