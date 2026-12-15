@@ -8,3 +8,4 @@ agent/watched.json
 agent/agent.log
 agent/*.bak
 agent/venv/
+agent/chrome-tv/

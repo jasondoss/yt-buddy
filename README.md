@@ -59,6 +59,9 @@ prints an **address** and **key** for ⚙ → **Media center** → Connect.
 - YouTube and YouTube TV open as their own Chrome app windows (`--app=…`), so the agent can tell them apart by window
   class: `www.youtube.com__tv` and `tv.youtube.com`. VLC is `vlc`. **Pick window** works the same as on Windows
 - YouTube opens by itself when the agent starts (`start_screens` in `config.json`), so YT Buddy always has its TV tab
+- youtube.com/tv only stays put for browsers that look like a TV, so the agent opens the YouTube window with a TV user
+  agent (`tv_user_agent`) in its own Chrome profile (`chrome-tv` in the agent folder), leaving YouTube TV and the rest
+  of Chrome alone. Extensions such as h264ify go in that profile separately
 - Lives in `~/.local/share/ytbuddy-agent`: `config.json`, `watched.json`, `agent.log`, and `run.sh`, which keeps it
   running (it restarts the agent after a crash or an **↑ Update agent** from YT Buddy)
 - Chrome launch flags (`launch` per screen in `config.json`) include VAAPI switches for older Intel graphics; edit freely

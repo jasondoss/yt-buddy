@@ -41,7 +41,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-VERSION = 4  # bump when this file changes, so YT Buddy offers to push the new one
+VERSION = 5  # bump when this file changes, so YT Buddy offers to push the new one
 
 HERE = Path(__file__).resolve().parent
 CONFIG_FILE = Path(os.environ.get("MC_AGENT_CONFIG", HERE / "config.json"))
@@ -87,6 +87,12 @@ if not IS_WIN:
     DEFAULTS.update({
         "movie_folders": [str(Path.home() / "Movies")],
         "start_screens": ["youtube"],  # opened when the agent starts if they aren't already (keeps the TV tab alive)
+        # youtube.com/tv sends desktop browsers off to youtube.com unless they look like a TV. The YouTube window gets
+        # its own Chrome profile so only it wears this disguise (YouTube TV and everything else stay normal Chrome).
+        # "" turns the disguise off; tv_chrome_profile "" = <agent folder>/chrome-tv, "none" = your normal profile.
+        "tv_user_agent": "Mozilla/5.0 (SMART-TV; Linux; Tizen 5.0) AppleWebKit/538.1 (KHTML, like Gecko) "
+                         "Version/5.0 NativeTVAds Safari/538.1",
+        "tv_chrome_profile": "",
         "screens": {
             "youtube": {"label": "YouTube", "icon": "▶️", "exe": "www.youtube.com__tv", "title": "",
                         "launch": CHROME + ["--app=https://www.youtube.com/tv"]},
@@ -355,6 +361,23 @@ class Fake:
 
 FAKE_WINDOWS: list[dict] = []  # tests fill this in
 WIN = Fake() if FAKE else Win() if IS_WIN else X11()
+
+
+def launch_args(screen: dict) -> list[str]:
+    """A screen's launch command, plus (Linux) the TV disguise for youtube.com/tv in Chrome."""
+    args = list(screen.get("launch") or [])
+    ua = CFG.get("tv_user_agent") or ""
+    is_chrome = args and re.search(r"(google-chrome|chromium|chrome)(-stable|-browser)?$", Path(args[0]).name)
+    wants_tv = any(re.search(r"youtube\.com/tv\b", a) and "tv.youtube.com" not in a for a in args)
+    if IS_WIN or not ua or not is_chrome or not wants_tv or any(a.startswith("--user-agent") for a in args):
+        return args
+    extra = [f"--user-agent={ua}", "--no-first-run", "--no-default-browser-check"]
+    prof = CFG.get("tv_chrome_profile") or ""
+    if prof.lower() != "none" and not any(a.startswith("--user-data-dir") for a in args):
+        prof_dir = Path(os.path.expanduser(prof)) if prof else HERE / "chrome-tv"
+        prof_dir.mkdir(parents=True, exist_ok=True)
+        extra.append(f"--user-data-dir={prof_dir}")
+    return args[:1] + extra + args[1:]
 
 
 def spawn(args: list[str]) -> subprocess.Popen:
@@ -704,7 +727,7 @@ def _start_screens() -> None:
         if screen.get("launch") and not find_window(name):
             log.info("Opening %s at startup", name)
             try:
-                spawn(screen["launch"])
+                spawn(launch_args(screen))
                 time.sleep(4)
             except OSError as e:
                 log.warning("Couldn't open %s: %s", name, e)
@@ -792,9 +815,9 @@ def focus(name: str):
         VLC_.call("pl_forcepause")
     w = find_window(name, wins)
     if not w and screen.get("launch"):
-        log.info("Starting %s: %s", name, screen["launch"])
+        log.info("Starting %s: %s", name, launch_args(screen))
         try:
-            spawn(screen["launch"])
+            spawn(launch_args(screen))
         except OSError as e:
             raise HTTPException(500, f"Couldn't start {screen.get('label', name)}: {e}")
         for _ in range(40):
