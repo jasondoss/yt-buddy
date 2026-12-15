@@ -1,4 +1,4 @@
-"""The media center agent (agent/mc_agent.py on the Windows PC): switch screens, play movies in VLC.
+"""The media center agent (agent/mc_agent.py on the media center, Windows or Linux): switch screens, play movies in VLC.
 
 YT Buddy talks to it so the phone never needs the agent's key, and so it can pause YouTube when a movie starts.
 Where it is: ⚙ → Media center in the app (saved in state.json), or YTBUDDY_AGENT_URL / YTBUDDY_AGENT_KEY.

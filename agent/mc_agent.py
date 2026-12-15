@@ -1,12 +1,14 @@
-"""YT Buddy agent: runs on the Windows media center so YT Buddy can drive it.
+"""YT Buddy agent: runs on the media center (Windows, or Linux with an X11 desktop) so YT Buddy can drive it.
 
 It answers a handful of HTTP endpoints on your LAN:
   - which screen is in front (YouTube, YouTube TV, a movie in VLC) and switching between them
   - your movie folder(s), with posters, progress and "continue watching"
   - VLC: play a movie fullscreen, pause, seek, volume, subtitles, audio track
 
-Every request needs the X-Agent-Key header from config.json (install.ps1 makes one for you).
-Run it:  pythonw mc_agent.py      (install.ps1 sets it to start at logon)
+Every request needs the X-Agent-Key header from config.json (the installer makes one for you).
+Run it:  Windows: pythonw mc_agent.py   (install.ps1 sets it to start at logon)
+         Linux:   ~/.local/share/ytbuddy-agent/run.sh   (install.sh starts it with your desktop session)
+Linux needs wmctrl + xdotool (windows), pactl (muting) and vlc; install.sh gets them.
 """
 
 from __future__ import annotations
@@ -19,6 +21,8 @@ import os
 import random
 import re
 import secrets
+import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -37,13 +41,14 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-VERSION = 3  # bump when this file changes, so YT Buddy offers to push the new one
+VERSION = 4  # bump when this file changes, so YT Buddy offers to push the new one
 
 HERE = Path(__file__).resolve().parent
 CONFIG_FILE = Path(os.environ.get("MC_AGENT_CONFIG", HERE / "config.json"))
 DATA_FILE = Path(os.environ.get("MC_AGENT_DATA", HERE / "watched.json"))
 LOG_FILE = HERE / "agent.log"
 IS_WIN = sys.platform == "win32"
+FAKE = bool(os.environ.get("MC_AGENT_FAKE"))  # tests: no real windows, VLC or mixer
 
 if sys.stdout is None or sys.stderr is None:  # pythonw has no console; uvicorn and logging expect one
     sys.stdout = sys.stderr = open(os.devnull, "w")
@@ -54,6 +59,10 @@ log = logging.getLogger("mc-agent")
 VIDEO_EXT = {".mkv", ".mp4", ".m4v", ".avi", ".mov", ".wmv", ".mpg", ".mpeg", ".ts", ".m2ts", ".webm", ".flv"}
 ART_NAMES = ("poster", "folder", "cover", "movie")
 ART_EXT = (".jpg", ".jpeg", ".png", ".webp")
+
+# Chrome's video decoding on older Intel graphics (Gus's HD 3000) wants these; harmless elsewhere
+CHROME = ["google-chrome", "--ignore-gpu-blocklist",
+          "--enable-features=VaapiVideoDecoder,VaapiVideoDecodeLinuxGL,VaapiIgnoreDriverChecks", "--start-fullscreen"]
 
 DEFAULTS: dict[str, Any] = {
     "port": 8095,
@@ -71,6 +80,21 @@ DEFAULTS: dict[str, Any] = {
         "movies": {"label": "Movies", "icon": "🎬", "exe": "vlc.exe", "title": ""},
     },
 }
+
+if not IS_WIN:
+    # On Linux a window's "exe" is its X11 class name. Chrome gives each --app=URL window its own one, so YouTube and
+    # YouTube TV can both be Chrome and still be told apart ("www.youtube.com__tv" vs "tv.youtube.com").
+    DEFAULTS.update({
+        "movie_folders": [str(Path.home() / "Movies")],
+        "start_screens": ["youtube"],  # opened when the agent starts if they aren't already (keeps the TV tab alive)
+        "screens": {
+            "youtube": {"label": "YouTube", "icon": "▶️", "exe": "www.youtube.com__tv", "title": "",
+                        "launch": CHROME + ["--app=https://www.youtube.com/tv"]},
+            "yttv": {"label": "YouTube TV", "icon": "📺", "exe": "tv.youtube.com", "title": "",
+                     "launch": CHROME + ["--app=https://tv.youtube.com"]},
+            "movies": {"label": "Movies", "icon": "🎬", "exe": "vlc", "title": ""},
+        },
+    })
 
 
 # ---------------------------------------------------------------- config + saved progress
@@ -152,11 +176,9 @@ WATCHED = Watched(DATA_FILE)
 
 # ---------------------------------------------------------------- windows (ctypes, no pywin32 needed)
 class Win:
-    """The few user32/kernel32 calls we need. On Linux (tests) everything is a no-op."""
+    """The few user32/kernel32 calls we need (Windows)."""
 
     def __init__(self):
-        if not IS_WIN:
-            return
         from ctypes import wintypes as wt
         self.wt = wt
         self.u = ctypes.WinDLL("user32", use_last_error=True)
@@ -188,8 +210,6 @@ class Win:
 
     def windows(self) -> list[dict]:
         """Visible, titled, top-level windows, front-most first."""
-        if not IS_WIN:
-            return FAKE_WINDOWS
         out: list[dict] = []
         fg = self.u.GetForegroundWindow()
 
@@ -212,10 +232,6 @@ class Win:
         return out
 
     def focus(self, hwnd: int) -> bool:
-        if not IS_WIN:
-            for w in FAKE_WINDOWS:
-                w["front"] = w["hwnd"] == hwnd
-            return True
         u = self.u
         if u.IsIconic(hwnd):
             u.ShowWindow(hwnd, 9)  # SW_RESTORE
@@ -241,8 +257,112 @@ class Win:
         return u.GetForegroundWindow() == hwnd
 
 
-WIN = Win()
+class X11:
+    """Linux desktops (Xfce and friends, on X11) through wmctrl + xdotool. A window's "exe" is its WM_CLASS name;
+    "proc" is the program behind it (chrome, vlc), which is what the sound mixer knows it by."""
+
+    GENERIC = {"navigator", "main", "n/a", ""}  # Firefox's class name is "Navigator": use its class ("firefox")
+    SKIP = {"xfce4-panel", "xfdesktop", "xfce4-notifyd", "wrapper-2.0", "plank", "conky", "lightdm", "light-locker"}
+
+    def __init__(self):
+        os.environ.setdefault("DISPLAY", ":0")  # started over SSH or by the installer: still drive the TV's desktop
+        xa = Path.home() / ".Xauthority"
+        if "XAUTHORITY" not in os.environ and xa.exists():
+            os.environ["XAUTHORITY"] = str(xa)
+        self._warned = False
+
+    def _run(self, *args: str, timeout: float = 3) -> str:
+        try:
+            r = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+            return r.stdout if r.returncode == 0 else ""
+        except (OSError, subprocess.TimeoutExpired) as e:
+            if not self._warned:
+                log.warning("%s didn't work (%s). Is it installed? sudo apt install wmctrl xdotool x11-utils", args[0], e)
+                self._warned = True
+            return ""
+
+    def active(self) -> int:
+        out = self._run("xdotool", "getactivewindow").strip()
+        return int(out) if out.isdigit() else 0
+
+    def _stacking(self) -> list[int]:
+        """Window ids, top of the pile first."""
+        out = self._run("xprop", "-root", "_NET_CLIENT_LIST_STACKING")
+        return [int(x, 16) for x in re.findall(r"0x[0-9a-fA-F]+", out)][::-1]
+
+    @staticmethod
+    def _proc(pid: str) -> str:
+        try:
+            return Path(f"/proc/{int(pid)}/comm").read_text().strip().lower()
+        except (OSError, ValueError):
+            return ""
+
+    @staticmethod
+    def parse_wmctrl(out: str) -> list[dict]:
+        """`wmctrl -lpx` lines: id, desktop, pid, instance.Class, host, title."""
+        wins = []
+        for line in out.splitlines():
+            parts = line.split(None, 5)
+            if len(parts) < 5:
+                continue
+            wid, desk, pid, cls = parts[:4]
+            title = parts[5] if len(parts) > 5 else ""
+            if desk == "-1" or not title.strip():  # -1 = on every desktop: panels, the desktop itself
+                continue
+            inst, klass = cls.rsplit(".", 1) if "." in cls else (cls, cls)  # class never has dots; instance can
+            exe = inst.lower() if inst.lower() not in X11.GENERIC else klass.lower()
+            try:
+                wins.append({"hwnd": int(wid, 16), "title": title, "exe": exe, "pid": pid, "front": False,
+                             "minimized": False})
+            except ValueError:
+                continue
+        return wins
+
+    def windows(self) -> list[dict]:
+        """Titled, normal windows, front-most first."""
+        fg = self.active()
+        order = {wid: i for i, wid in enumerate(self._stacking())}
+        out = []
+        for w in self.parse_wmctrl(self._run("wmctrl", "-lpx")):
+            w["proc"] = self._proc(w.pop("pid"))
+            if w["exe"] in self.SKIP or w["proc"] in self.SKIP or w["proc"].startswith("python"):
+                continue
+            w["front"] = w["hwnd"] == fg
+            out.append(w)
+        out.sort(key=lambda w: (not w["front"], order.get(w["hwnd"], 999)))
+        return out
+
+    def focus(self, hwnd: int) -> bool:
+        # xdotool asks the window manager the way a taskbar does, which it won't refuse as "focus stealing"
+        self._run("xdotool", "windowactivate", "--sync", str(hwnd), timeout=4)
+        if self.active() != hwnd:
+            self._run("wmctrl", "-i", "-a", hex(hwnd))
+            time.sleep(0.2)
+        return self.active() == hwnd
+
+
+class Fake:
+    """Tests: windows are whatever FAKE_WINDOWS says."""
+
+    def windows(self) -> list[dict]:
+        return FAKE_WINDOWS
+
+    def focus(self, hwnd: int) -> bool:
+        for w in FAKE_WINDOWS:
+            w["front"] = w["hwnd"] == hwnd
+        return True
+
+
 FAKE_WINDOWS: list[dict] = []  # tests fill this in
+WIN = Fake() if FAKE else Win() if IS_WIN else X11()
+
+
+def spawn(args: list[str]) -> subprocess.Popen:
+    """Start a program that should outlive us (a browser, VLC)."""
+    if IS_WIN:
+        return subprocess.Popen(args, close_fds=True)
+    return subprocess.Popen(args, close_fds=True, start_new_session=True,
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def match(screen: dict, w: dict) -> bool:
@@ -273,6 +393,8 @@ def front_screen(wins: list[dict]) -> Optional[str]:
 def vlc_exe() -> str:
     if CFG.get("vlc_path"):
         return CFG["vlc_path"]
+    if not IS_WIN:
+        return shutil.which("vlc") or ("/snap/bin/vlc" if Path("/snap/bin/vlc").exists() else "vlc")
     for base in (os.environ.get("ProgramFiles", r"C:\Program Files"), os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")):
         p = Path(base) / "VideoLAN" / "VLC" / "vlc.exe"
         if p.exists():
@@ -342,12 +464,15 @@ class VLC:
         else:
             # A VLC someone opened by hand has no web interface we can reach; close it so sound doesn't overlap
             if find_window("movies"):
-                subprocess.run(["taskkill", "/IM", "vlc.exe", "/F"], capture_output=True)
+                if IS_WIN:
+                    subprocess.run(["taskkill", "/IM", "vlc.exe", "/F"], capture_output=True)
+                else:
+                    subprocess.run(["pkill", "-x", "vlc"], capture_output=True)
                 time.sleep(0.8)
             args = [vlc_exe(), "--extraintf=http", "--http-host=127.0.0.1", f"--http-port={CFG['vlc_http_port']}",
                     f"--http-password={CFG['vlc_http_password']}", "--fullscreen", "--no-qt-privacy-ask",
                     "--qt-continue=0", "--no-video-title-show", str(path)]
-            subprocess.Popen(args, close_fds=True)
+            spawn(args)
         # wait for it to start, then: fullscreen, jump to where we left off
         for _ in range(40):
             time.sleep(0.25)
@@ -367,6 +492,7 @@ VLC_ = VLC()
 
 
 # ---------------------------------------------------------------- muting (YouTube TV has no pause button we can reach)
+# Windows: the volume mixer, by program (chrome.exe). Linux: PulseAudio/PipeWire streams, by program (chrome), via pactl.
 MUTED: dict[str, bool] = {}
 
 
@@ -382,11 +508,56 @@ def _ensure_pycaw() -> None:
                        capture_output=True, creationflags=0x08000000)  # CREATE_NO_WINDOW
 
 
-def set_mute(name: str, mute: bool) -> bool:
-    exe = (CFG["screens"].get(name) or {}).get("exe", "").lower()
-    if not IS_WIN or not exe:
+def mixer_name(name: str, wins: Optional[list[dict]] = None) -> str:
+    """The program a screen's sound comes from, as the mixer knows it."""
+    if IS_WIN:
+        return (CFG["screens"].get(name) or {}).get("exe", "").lower()
+    w = find_window(name, wins)
+    return (w or {}).get("proc", "")
+
+
+def pactl_streams(out: str) -> list[tuple[int, str]]:
+    """(stream #, program) from `pactl -f json list sink-inputs`, or from the plain-text listing."""
+    try:
+        return [(int(i["index"]), (i.get("properties") or {}).get("application.process.binary", "").lower())
+                for i in json.loads(out)]
+    except (ValueError, TypeError, KeyError):
+        pass
+    streams, cur = [], None
+    for line in out.splitlines():
+        m = re.match(r"Sink Input #(\d+)", line.strip())
+        if m:
+            cur = int(m.group(1))
+            streams.append((cur, ""))
+        m = re.search(r'application\.process\.binary = "([^"]*)"', line)
+        if m and cur is not None:
+            streams[-1] = (cur, m.group(1).lower())
+    return streams
+
+
+def _set_mute_linux(prog: str, mute: bool) -> bool:
+    try:
+        r = subprocess.run(["pactl", "-f", "json", "list", "sink-inputs"], capture_output=True, text=True, timeout=3)
+        if r.returncode != 0:
+            r = subprocess.run(["pactl", "list", "sink-inputs"], capture_output=True, text=True, timeout=3)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    hit = False
+    for idx, binary in pactl_streams(r.stdout):
+        if binary == prog:
+            subprocess.run(["pactl", "set-sink-input-mute", str(idx), "1" if mute else "0"], capture_output=True)
+            hit = True
+    return hit
+
+
+def set_mute(name: str, mute: bool, prog: Optional[str] = None) -> bool:
+    exe = (prog if prog is not None else mixer_name(name)).lower()
+    if FAKE or not exe:
         MUTED[name] = mute
         return False
+    if not IS_WIN:
+        MUTED[name] = mute
+        return _set_mute_linux(exe, mute)
     try:
         import comtypes
         from pycaw.pycaw import AudioUtilities
@@ -407,13 +578,14 @@ def set_mute(name: str, mute: bool) -> bool:
 
 def apply_mutes(front: str) -> None:
     """Whatever's on screen gets sound; the other screens in mute_hidden get hushed."""
-    on_exe = (CFG["screens"].get(front) or {}).get("exe", "").lower()
+    wins = None if IS_WIN else WIN.windows()
+    on_exe = mixer_name(front, wins)
     for name in CFG.get("mute_hidden", []):
-        exe = (CFG["screens"].get(name) or {}).get("exe", "").lower()
+        exe = mixer_name(name, wins)
         if name == front:
-            set_mute(name, False)
+            set_mute(name, False, exe)
         elif exe and exe != on_exe:  # never mute the browser we're switching to (same app = same mixer slot)
-            set_mute(name, True)
+            set_mute(name, True, exe)
 
 
 def _poll_progress() -> None:
@@ -521,13 +693,31 @@ def resolve(mid: str) -> Path:
     return p
 
 
+def _start_screens() -> None:
+    """Linux: open YouTube (and anything else in start_screens) after login, so YT Buddy always has its TV tab."""
+    names = CFG.get("start_screens") or []
+    if not names or FAKE:
+        return
+    time.sleep(float(CFG.get("start_delay", 6)))  # let the desktop finish coming up
+    for name in names:
+        screen = CFG["screens"].get(name) or {}
+        if screen.get("launch") and not find_window(name):
+            log.info("Opening %s at startup", name)
+            try:
+                spawn(screen["launch"])
+                time.sleep(4)
+            except OSError as e:
+                log.warning("Couldn't open %s: %s", name, e)
+
+
 # ---------------------------------------------------------------- API
 @asynccontextmanager
 async def lifespan(_app):
     threading.Thread(target=_ensure_pycaw, daemon=True).start()
+    threading.Thread(target=_start_screens, daemon=True).start()
     threading.Thread(target=_poll_progress, daemon=True).start()
     threading.Thread(target=scan, daemon=True).start()
-    log.info("YT Buddy agent v%s listening on port %s", VERSION, CFG["port"])
+    log.info("YT Buddy agent v%s listening on port %s (%s)", VERSION, CFG["port"], "Windows" if IS_WIN else "Linux")
     yield
 
 
@@ -560,7 +750,8 @@ def status():
         movie = {**(m or {}), **vlc}
         if m:
             movie["title"] = m["title"]
-    return {"version": VERSION, "hostname": os.environ.get("COMPUTERNAME", ""), "front": front_screen(wins),
+    return {"version": VERSION, "hostname": os.environ.get("COMPUTERNAME") or socket.gethostname(),
+            "os": "windows" if IS_WIN else "linux", "front": front_screen(wins),
             "screens": screens_out(wins), "vlc": movie or vlc, "time": time.time()}
 
 
@@ -603,7 +794,7 @@ def focus(name: str):
     if not w and screen.get("launch"):
         log.info("Starting %s: %s", name, screen["launch"])
         try:
-            subprocess.Popen(screen["launch"], close_fds=True)
+            spawn(screen["launch"])
         except OSError as e:
             raise HTTPException(500, f"Couldn't start {screen.get('label', name)}: {e}")
         for _ in range(40):
@@ -734,13 +925,15 @@ async def self_update(request: Request):
 
 def _restart() -> None:
     time.sleep(0.7)
+    if os.environ.get("YTB_AGENT_SUPERVISED"):  # Linux run.sh starts us again (and picks up the new file)
+        os._exit(0)
     flags = 0x00000008 | 0x00000200 if IS_WIN else 0  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
-    subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--wait-for-port"], creationflags=flags, close_fds=True)
+    subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--wait-for-port"], creationflags=flags, close_fds=True,
+                     start_new_session=not IS_WIN)
     os._exit(0)
 
 
 def main() -> None:
-    import socket
     import uvicorn
     if "--wait-for-port" in sys.argv:  # after a self-update, the old copy may still be letting go of the port
         for _ in range(40):

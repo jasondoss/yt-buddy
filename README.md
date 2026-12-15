@@ -17,7 +17,7 @@ and it's a lot nicer to browse with than the YouTube app.
   Tap again for 💩 (the really bad ones), a third time to clean it up. See the 🤮 Hall of Shame in History
 - **History** of everything that plays on the TV, even videos started from the phone app
 - **Remote**: play/pause, next/previous, seek, volume, play a pasted link, D-pad for the TV interface
-- **🎬 Media center** (optional, with the Windows agent): switch the big screen between YouTube, YouTube TV and
+- **🎬 Media center** (optional, with the agent on a Windows or Linux media center): switch the big screen between YouTube, YouTube TV and
   movies with one tap, browse your movie folder (posters, resume, "continue watching", 🎲 surprise me) and run VLC
   from your phone: pause, seek, volume, subtitles, audio track. Starting a movie pauses YouTube for you
 - **Beats "Are you still watching?"** so background music doesn't stop (⚙ → Background play)
@@ -46,6 +46,23 @@ Then open `http://<container-ip>:8090` on your phone.
 2. Type the code into YT Buddy → Connect
 
 The pairing is saved and survives reboots. If the TV tab closes, YT Buddy keeps retrying and reconnects when it's back.
+
+## Media center agent (Linux)
+On a Linux media center with an X11 desktop (Xfce, LXDE, MATE…; not Wayland), in a terminal or over SSH as the user
+who's logged in on the TV (not root; it asks for sudo once to install wmctrl, xdotool, pactl and VLC):
+
+    curl -fsSL https://raw.githubusercontent.com/jasondoss/yt-buddy/main/agent/install.sh | bash
+
+It asks where your movies are, starts with your desktop session (`~/.config/autostart/ytbuddy-agent.desktop`), and
+prints an **address** and **key** for ⚙ → **Media center** → Connect.
+
+- YouTube and YouTube TV open as their own Chrome app windows (`--app=…`), so the agent can tell them apart by window
+  class: `www.youtube.com__tv` and `tv.youtube.com`. VLC is `vlc`. **Pick window** works the same as on Windows
+- YouTube opens by itself when the agent starts (`start_screens` in `config.json`), so YT Buddy always has its TV tab
+- Lives in `~/.local/share/ytbuddy-agent`: `config.json`, `watched.json`, `agent.log`, and `run.sh`, which keeps it
+  running (it restarts the agent after a crash or an **↑ Update agent** from YT Buddy)
+- Chrome launch flags (`launch` per screen in `config.json`) include VAAPI switches for older Intel graphics; edit freely
+- Muting hidden screens uses `pactl` (PulseAudio or PipeWire)
 
 ## Media center agent (Windows)
 A small Python program on the media center PC that YT Buddy talks to. In PowerShell on that PC (no admin needed;

@@ -798,10 +798,11 @@
       </div>
       <div class="card" id="mcCard">
         <h2>Media center</h2>
-        <p class="small muted" style="margin-top:0">The YT Buddy agent on the Windows PC switches between YouTube, YouTube TV and movies, and plays your movies in VLC.
-          Install it there with PowerShell:<br><code style="font-size:11px;word-break:break-all">irm https://raw.githubusercontent.com/jasondoss/yt-buddy/main/agent/install.ps1 | iex</code></p>
+        <p class="small muted" style="margin-top:0">The YT Buddy agent on the media center switches between YouTube, YouTube TV and movies, and plays your movies in VLC.
+          Install it there. Linux (in a terminal, as the TV's user):<br><code style="font-size:11px;word-break:break-all">curl -fsSL https://raw.githubusercontent.com/jasondoss/yt-buddy/main/agent/install.sh | bash</code><br>
+          Windows (PowerShell):<br><code style="font-size:11px;word-break:break-all">irm https://raw.githubusercontent.com/jasondoss/yt-buddy/main/agent/install.ps1 | iex</code></p>
         <input id="mcUrl" type="text" placeholder="http://192.168.x.x:8095" autocomplete="off">
-        <input id="mcKey" type="password" class="mt" placeholder="Agent key (install.ps1 shows it)" autocomplete="off">
+        <input id="mcKey" type="password" class="mt" placeholder="Agent key (the installer shows it)" autocomplete="off">
         <div class="row mt"><button id="mcSave" class="primary">Connect</button></div>
         <div id="mcMsg" class="small muted mt"></div>
         <div id="mcMap" class="mt hidden"></div>
@@ -2165,7 +2166,7 @@ function videoMenu(id) {
   });
 }
 
-// ---------- 🎬 media center: switch screens, movies in VLC (agent/mc_agent.py on the Windows PC) ----------
+// ---------- 🎬 media center: switch screens, movies in VLC (agent/mc_agent.py on the media center PC) ----------
 let MC = null, mcOn = false, movies = [], mvSort = "az", mvPlayingId = null, mvVolTouched = 0, mvDrag = false;
 try { mvSort = localStorage.getItem("ytr-mvsort") || "az"; } catch {}
 const MV_EMOJI = [[/shark|jaws|sea|ocean|fish|whale/i, "🦈"], [/alien|space|star|planet|mars|galaxy|trek|wars|interstellar|gravity/i, "👽"],
@@ -2235,7 +2236,7 @@ $("scrBtns").addEventListener("click", async ev => {
     const r = await api(`/api/mc/focus/${b.dataset.scr}`, {});
     MC = { ...MC, ...r, enabled: true, online: true };
     if (r.paused_youtube) toast(pick(SHUSH));
-    else if (!r.ok) toast("Windows was stubborn about switching. Try once more?");
+    else if (!r.ok) toast(`${MC.os === "linux" ? "The window manager" : "Windows"} was stubborn about switching. Try once more?`);
   } catch (e) { toast(e.message); }
   $("scrBtns")._k = ""; drawScreens(); drawMvNow();
 });
