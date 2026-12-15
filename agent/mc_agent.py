@@ -41,7 +41,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-VERSION = 7  # bump when this file changes, so YT Buddy offers to push the new one
+VERSION = 8  # bump when this file changes, so YT Buddy offers to push the new one
 
 HERE = Path(__file__).resolve().parent
 CONFIG_FILE = Path(os.environ.get("MC_AGENT_CONFIG", HERE / "config.json"))
@@ -98,6 +98,9 @@ if not IS_WIN:
         # false = browser windows open maximized (minimize/restore like any window); true = fullscreen (F11 to leave)
         "browser_fullscreen": False,
         "chrome_flags": VAAPI_FLAGS,
+        # false = take the video-decoding flags above back out of every Chrome we start (to compare, or if a page
+        # plays black on your graphics); chrome_flags you add yourself stay
+        "gpu_video": True,
         # extra environment for programs we start; LIBVA_DRIVER_NAME is also picked up from your desktop's settings
         "launch_env": {},
         "screens": {
@@ -389,6 +392,22 @@ def with_chrome_flags(args: list[str], flags: list[str]) -> list[str]:
     return args
 
 
+def without_vaapi(args: list[str]) -> list[str]:
+    """Take the VAAPI_FLAGS back out (and the matching features out of a merged --enable-features list)."""
+    feats_off = set(VAAPI_FLAGS[1].split("=", 1)[1].split(","))
+    out = []
+    for a in args:
+        if a == "--ignore-gpu-blocklist":
+            continue
+        if a.startswith("--enable-features="):
+            keep = [x for x in a.split("=", 1)[1].split(",") if x and x not in feats_off]
+            if not keep:
+                continue
+            a = "--enable-features=" + ",".join(keep)
+        out.append(a)
+    return out
+
+
 def launch_env() -> dict:
     """Environment for browsers/VLC we start: ours, plus launch_env from config, plus the desktop's LIBVA_DRIVER_NAME
     (which tells Chrome and VLC which video-decoding driver to use) if we were started without it."""
@@ -417,6 +436,8 @@ def launch_args(screen: dict) -> list[str]:
         args = [a for a in args if a not in ("--start-fullscreen", "--start-maximized", "--kiosk")]
         args.append("--start-fullscreen" if CFG.get("browser_fullscreen") else "--start-maximized")
         args = with_chrome_flags(args, CFG.get("chrome_flags") or [])
+        if CFG.get("gpu_video") is False:
+            args = without_vaapi(args)
     ua = CFG.get("tv_user_agent") or ""
     wants_tv = any(re.search(r"youtube\.com/tv\b", a) and "tv.youtube.com" not in a for a in args)
     if not ua or not is_chrome or not wants_tv or any(a.startswith("--user-agent") for a in args):
