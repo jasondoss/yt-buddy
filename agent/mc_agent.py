@@ -41,7 +41,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-VERSION = 6  # bump when this file changes, so YT Buddy offers to push the new one
+VERSION = 7  # bump when this file changes, so YT Buddy offers to push the new one
 
 HERE = Path(__file__).resolve().parent
 CONFIG_FILE = Path(os.environ.get("MC_AGENT_CONFIG", HERE / "config.json"))
@@ -60,9 +60,11 @@ VIDEO_EXT = {".mkv", ".mp4", ".m4v", ".avi", ".mov", ".wmv", ".mpg", ".mpeg", ".
 ART_NAMES = ("poster", "folder", "cover", "movie")
 ART_EXT = (".jpg", ".jpeg", ".png", ".webp")
 
-# Chrome's video decoding on older Intel graphics (Gus's HD 3000) wants these; harmless elsewhere
-CHROME = ["google-chrome", "--ignore-gpu-blocklist",
-          "--enable-features=VaapiVideoDecoder,VaapiVideoDecodeLinuxGL,VaapiIgnoreDriverChecks", "--start-maximized"]
+# Chrome's hardware video decoding on older Intel graphics (Gus's HD 3000) wants these; harmless elsewhere.
+# On Linux they're added to every Chrome the agent starts (chrome_flags in config.json), even older saved commands.
+VAAPI_FLAGS = ["--ignore-gpu-blocklist",
+               "--enable-features=VaapiVideoDecoder,VaapiVideoDecodeLinuxGL,VaapiIgnoreDriverChecks"]
+CHROME = ["google-chrome", *VAAPI_FLAGS, "--start-maximized"]
 
 DEFAULTS: dict[str, Any] = {
     "port": 8095,
@@ -95,6 +97,9 @@ if not IS_WIN:
         "tv_chrome_profile": "",
         # false = browser windows open maximized (minimize/restore like any window); true = fullscreen (F11 to leave)
         "browser_fullscreen": False,
+        "chrome_flags": VAAPI_FLAGS,
+        # extra environment for programs we start; LIBVA_DRIVER_NAME is also picked up from your desktop's settings
+        "launch_env": {},
         "screens": {
             "youtube": {"label": "YouTube", "icon": "▶️", "exe": "www.youtube.com__tv", "title": "",
                         "launch": CHROME + ["--app=https://www.youtube.com/tv"]},
@@ -365,6 +370,43 @@ FAKE_WINDOWS: list[dict] = []  # tests fill this in
 WIN = Fake() if FAKE else Win() if IS_WIN else X11()
 
 
+def with_chrome_flags(args: list[str], flags: list[str]) -> list[str]:
+    """Add flags that aren't there yet; --enable-features lists are merged into one (Chrome only reads the last)."""
+    args = list(args)
+    for f in flags:
+        if f in args:
+            continue
+        name = f.split("=", 1)[0]
+        if name in ("--enable-features", "--disable-features"):
+            have = [a for a in args if a.startswith(name + "=")]
+            feats: list[str] = []
+            for a in have + [f]:
+                feats += [x for x in a.split("=", 1)[1].split(",") if x and x not in feats]
+            args = [a for a in args if not a.startswith(name + "=")]
+            args.insert(1, f"{name}={','.join(feats)}")
+        elif not any(a == f or a.startswith(name + "=") for a in args):
+            args.insert(1, f)
+    return args
+
+
+def launch_env() -> dict:
+    """Environment for browsers/VLC we start: ours, plus launch_env from config, plus the desktop's LIBVA_DRIVER_NAME
+    (which tells Chrome and VLC which video-decoding driver to use) if we were started without it."""
+    env = dict(os.environ)
+    if not IS_WIN and "LIBVA_DRIVER_NAME" not in env:
+        home = Path.home()
+        for f in sorted((home / ".config/environment.d").glob("*.conf")) + [home / ".xsessionrc", home / ".profile"]:
+            try:
+                m = re.search(r"^\s*(?:export\s+)?LIBVA_DRIVER_NAME=[\"']?([\w.-]+)", f.read_text(), re.M)
+            except OSError:
+                continue
+            if m:
+                env["LIBVA_DRIVER_NAME"] = m.group(1)
+                break
+    env.update({k: str(v) for k, v in (CFG.get("launch_env") or {}).items()})
+    return env
+
+
 def launch_args(screen: dict) -> list[str]:
     """A screen's launch command, plus (Linux) the TV disguise for youtube.com/tv in Chrome."""
     args = list(screen.get("launch") or [])
@@ -374,6 +416,7 @@ def launch_args(screen: dict) -> list[str]:
     if is_chrome:  # older configs saved --start-fullscreen; browser_fullscreen decides now
         args = [a for a in args if a not in ("--start-fullscreen", "--start-maximized", "--kiosk")]
         args.append("--start-fullscreen" if CFG.get("browser_fullscreen") else "--start-maximized")
+        args = with_chrome_flags(args, CFG.get("chrome_flags") or [])
     ua = CFG.get("tv_user_agent") or ""
     wants_tv = any(re.search(r"youtube\.com/tv\b", a) and "tv.youtube.com" not in a for a in args)
     if not ua or not is_chrome or not wants_tv or any(a.startswith("--user-agent") for a in args):
@@ -391,7 +434,9 @@ def spawn(args: list[str]) -> subprocess.Popen:
     """Start a program that should outlive us (a browser, VLC)."""
     if IS_WIN:
         return subprocess.Popen(args, close_fds=True)
-    return subprocess.Popen(args, close_fds=True, start_new_session=True,
+    env = launch_env()
+    log.info("Starting %s (LIBVA_DRIVER_NAME=%s)", " ".join(args), env.get("LIBVA_DRIVER_NAME", "not set"))
+    return subprocess.Popen(args, close_fds=True, start_new_session=True, env=env,
                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
