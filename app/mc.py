@@ -154,6 +154,17 @@ async def panic():
     return {"youtube": yt, "movie": movie}
 
 
+# ---------- sound (Linux media center: the TV's HDMI audio sometimes slips back to analog) ----------
+@router.get("/audio")
+async def audio():
+    return await agent("GET", "/audio", timeout=8)
+
+
+@router.post("/audio/fix")
+async def audio_fix():
+    return await agent("POST", "/audio/fix", timeout=12)
+
+
 # ---------- movies ----------
 @router.get("/movies")
 async def movies(refresh: bool = False):

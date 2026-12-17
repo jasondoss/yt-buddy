@@ -429,6 +429,11 @@
   @keyframes zap { 0% { filter: contrast(3) brightness(2); } 30% { transform: skewX(8deg); } 60% { transform: skewX(-6deg); filter: hue-rotate(90deg); } 100% { filter: none; transform: none; } }
   .panic { width: 100%; margin-top: 8px; font-size: 13px; color: var(--dim); }
   .mc-off { font-size: 12px; color: var(--warn); margin-top: 8px; }
+  .mc-row { display: flex; gap: 8px; } .mc-row .panic { flex: 1; }
+  #soundBtn.lost { color: var(--warn); border-color: var(--warn); animation: hush 1.6s ease-in-out infinite; }
+  @keyframes hush { 50% { box-shadow: 0 0 12px rgba(255,180,60,.45); } }
+  .note-fly { position: fixed; pointer-events: none; font-size: 22px; z-index: 99; animation: notefly 1.4s ease-out forwards; }
+  @keyframes notefly { to { transform: translate(var(--dx), -140px) rotate(var(--rot)); opacity: 0; } }
   .mv-tools { display: flex; gap: 8px; } .mv-tools input { flex: 1; }
   .mv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 12px 10px; }
   .mv { cursor: pointer; min-width: 0; }
@@ -679,7 +684,7 @@
       <div class="sec-h"><h2>On the big screen</h2><span id="scrHost" class="muted small"></span></div>
       <div id="scrBtns" class="scr-btns"></div>
       <div id="scrOff" class="mc-off hidden"></div>
-      <button id="panicBtn" class="panic mc">🙈 Pause everything</button>
+      <div class="mc-row"><button id="panicBtn" class="panic mc">🙈 Pause everything</button><button id="soundBtn" class="panic mc hidden">🔊 Fix sound</button></div>
     </div>
     <div class="card">
       <div id="idle" class="idle">Nothing playing yet. Paste a link below to start something.</div>
@@ -2219,6 +2224,7 @@ function drawScreens() {
   $("scrOff").classList.toggle("hidden", !off);
   $("scrOff").textContent = off ? `⚠ ${MC.error || "Can't reach the media center"}` : "";
   $("scrHost").textContent = MC.hostname || "";
+  drawSound(off);
   const list = MC.screens || [];
   const key = JSON.stringify(list.map(s => [s.name, s.front, s.running, s.label, s.muted])) + off;
   if ($("scrBtns")._k === key) return;
@@ -2244,6 +2250,48 @@ const PANIC = ["🙈 Everything stopped.", "🙈 Silence. Glorious silence.", "�
 $("panicBtn").onclick = async () => {
   try { await api("/api/mc/panic", {}); toast(pick(PANIC)); document.body.animate([{ filter: "brightness(2)" }, { filter: "none" }], 350); setTimeout(poll, 300); mcPoll(); }
   catch (e) { toast(e.message); }
+};
+
+// 🔊 Fix sound: the TV's HDMI audio on the Linux media center sometimes slips back to analog
+function drawSound(off) {
+  const a = MC && MC.audio, b = $("soundBtn");
+  b.classList.toggle("hidden", !a || off);
+  if (!a || off || b._busy) return;
+  const lost = a.ok && a.hdmi === false;
+  b.classList.toggle("lost", lost);
+  b.textContent = lost ? "🔇 Fix sound" : "🔊 Fix sound";
+  b.title = lost ? `The TV isn't getting sound (it's going to ${a.sink || "somewhere else"})`
+    : a.last_drop ? `Last time the sound dropped: ${new Date(a.last_drop * 1000).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}` : "Sound is on the TV";
+}
+const SOUND_BACK = ["🔊 Sound's back! The speakers missed you.", "🔊 And we're loud again. 🎶", "🔊 HDMI, stay. Good HDMI.",
+  "🔊 Un-hushed. Carry on.", "🔊 The TV found its voice."];
+const SOUND_FINE = ["🔊 Sound was already on the TV. Gave it a nudge anyway.", "🔊 It was fine, but now it's extra fine."];
+function notesFly(el) {
+  const r = el.getBoundingClientRect();
+  for (let i = 0; i < 7; i++) {
+    const n = document.createElement("span");
+    n.className = "note-fly"; n.textContent = pick(["🎵", "🎶", "🔊", "🎺", "🥁"]);
+    n.style.left = `${r.left + r.width / 2 - 11 + (Math.random() - .5) * r.width * .6}px`; n.style.top = `${r.top}px`;
+    n.style.setProperty("--dx", `${(Math.random() - .5) * 120}px`); n.style.setProperty("--rot", `${(Math.random() - .5) * 90}deg`);
+    n.style.animationDelay = `${i * 70}ms`;
+    document.body.appendChild(n); setTimeout(() => n.remove(), 1700 + i * 70);
+  }
+}
+$("soundBtn").onclick = async () => {
+  const b = $("soundBtn"), was = MC && MC.audio && MC.audio.hdmi;
+  b._busy = true; b.innerHTML = '<span class="spinner"></span> Fixing';
+  try {
+    const r = await api("/api/mc/audio/fix", {});
+    if (r.hdmi) {
+      notesFly(b);
+      toast(was ? pick(SOUND_FINE) : pick(SOUND_BACK) + (r.drops > 1 ? `  (drop #${r.drops} 🙄)` : ""));
+    } else {
+      const bad = (r.steps || []).find(s => !s.ok);
+      toast(`😬 Still no HDMI${bad ? `: ${bad.out || bad.cmd}` : `: sound is going to ${r.sink || "?"}`}`);
+    }
+    MC = { ...MC, audio: { ...(MC.audio || {}), hdmi: r.hdmi, sink: r.sink, ok: r.ok, drops: r.drops } };
+  } catch (e) { toast(e.message); }
+  b._busy = false; drawSound(false);
 };
 
 // ---------- now showing (VLC) ----------

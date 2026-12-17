@@ -31,6 +31,7 @@ import urllib.parse
 import urllib.request
 import warnings
 from base64 import b64encode
+from collections import deque
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Optional
@@ -41,7 +42,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-VERSION = 9  # bump when this file changes, so YT Buddy offers to push the new one
+VERSION = 10  # bump when this file changes, so YT Buddy offers to push the new one
 
 HERE = Path(__file__).resolve().parent
 CONFIG_FILE = Path(os.environ.get("MC_AGENT_CONFIG", HERE / "config.json"))
@@ -104,6 +105,10 @@ if not IS_WIN:
         "gpu_video": False,
         # extra environment for programs we start; LIBVA_DRIVER_NAME is also picked up from your desktop's settings
         "launch_env": {},
+        # The TV's sound over HDMI. Some days the sound card slips back to its analog output and the TV goes quiet;
+        # 🔊 Fix sound in YT Buddy switches it back. card "" = the first card that has this profile; sink "" = that
+        # card's matching output. The agent also logs every change of output (agent.log, "Sound:") to catch the culprit.
+        "hdmi_audio": {"card": "", "profile": "output:hdmi-stereo", "sink": "", "watch_seconds": 15},
         "screens": {
             "youtube": {"label": "YouTube", "icon": "▶️", "exe": "www.youtube.com__tv", "title": "",
                         "launch": CHROME + ["--app=https://www.youtube.com/tv"]},
@@ -673,6 +678,158 @@ def set_mute(name: str, mute: bool, prog: Optional[str] = None) -> bool:
     return hit
 
 
+# ---------------------------------------------------------------- HDMI sound (Linux)
+AUDIO: dict[str, Any] = {"state": None, "events": deque(maxlen=20), "drops": 0}
+FAKE_AUDIO = {"sink": "alsa_output.pci-0000_00_1b.0.hdmi-stereo", "profile": "output:hdmi-stereo"}  # tests
+
+
+def _pactl(*args: str, timeout: float = 4) -> tuple[int, str]:
+    try:
+        r = subprocess.run(["pactl", *args], capture_output=True, text=True, timeout=timeout)
+        return r.returncode, (r.stdout if r.returncode == 0 else (r.stderr or r.stdout)).strip()
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 1, str(e)
+
+
+def parse_cards(out: str) -> list[dict]:
+    """[{name, active, profiles}] from `pactl -f json list cards`, or from the plain-text listing."""
+    try:
+        return [{"name": c["name"], "active": c.get("active_profile") or "",
+                 "profiles": list((c.get("profiles") or {}).keys())} for c in json.loads(out)]
+    except (ValueError, TypeError, KeyError, AttributeError):
+        pass
+    cards: list[dict] = []
+    in_prof = False
+    for line in out.splitlines():
+        t = line.strip()
+        if line.startswith("Card #"):
+            cards.append({"name": "", "active": "", "profiles": []})
+            in_prof = False
+        elif not cards:
+            continue
+        elif t.startswith("Name:") and not cards[-1]["name"]:
+            cards[-1]["name"] = t.split(":", 1)[1].strip()
+        elif t.startswith("Active Profile:"):
+            cards[-1]["active"] = t.split(":", 1)[1].strip()
+            in_prof = False
+        elif t == "Profiles:":
+            in_prof = True
+        elif in_prof and re.match(r"^\t\t\S", line):
+            cards[-1]["profiles"].append(t.split(": ", 1)[0])
+        elif in_prof and not line.startswith("\t\t"):
+            in_prof = False
+    return cards
+
+
+def _hdmi_card(cards: list[dict]) -> Optional[dict]:
+    want_card = CFG["hdmi_audio"].get("card") or ""
+    prof = CFG["hdmi_audio"].get("profile") or "output:hdmi-stereo"
+    for c in cards:
+        if (c["name"] == want_card) if want_card else (prof in c["profiles"]):
+            return c
+    return None
+
+
+def _hdmi_sink(card: str, sinks_out: str) -> str:
+    """The card's output that goes with the profile, e.g. alsa_output.pci-0000_00_1b.0.hdmi-stereo."""
+    if CFG["hdmi_audio"].get("sink"):
+        return CFG["hdmi_audio"]["sink"]
+    prof = (CFG["hdmi_audio"].get("profile") or "output:hdmi-stereo").split(":", 1)[-1]
+    base = card.replace("alsa_card.", "alsa_output.", 1)
+    names = [ln.split("\t")[1] for ln in sinks_out.splitlines() if ln.count("\t") >= 1]
+    for n in names:
+        if n.startswith(base) and prof in n:
+            return n
+    return f"{base}.{prof}"
+
+
+def audio_state() -> dict:
+    """Where the sound goes right now, and whether that's the TV over HDMI."""
+    if IS_WIN:
+        return {"supported": False}
+    if FAKE:
+        sink, active, card = FAKE_AUDIO["sink"], FAKE_AUDIO["profile"], "alsa_card.pci-0000_00_1b.0"
+        target = "alsa_output.pci-0000_00_1b.0.hdmi-stereo"
+    else:
+        rc, out = _pactl("-f", "json", "list", "cards")
+        if rc != 0:
+            rc, out = _pactl("list", "cards")
+        if rc != 0:
+            return {"supported": True, "ok": False, "error": f"pactl: {out[:200]}"}
+        c = _hdmi_card(parse_cards(out))
+        card, active = (c["name"], c["active"]) if c else ("", "")
+        _, sink = _pactl("get-default-sink")
+        _, sinks = _pactl("list", "short", "sinks")
+        target = _hdmi_sink(card, sinks) if card else (CFG["hdmi_audio"].get("sink") or "")
+    want = CFG["hdmi_audio"].get("profile") or "output:hdmi-stereo"
+    return {"supported": True, "ok": True, "card": card, "profile": active, "want_profile": want,
+            "sink": sink, "want_sink": target, "hdmi": bool(card) and active == want and sink == target}
+
+
+def fix_audio() -> dict:
+    """The two pactl lines: card back to HDMI, HDMI back to the default output."""
+    st = audio_state()
+    if not st.get("supported"):
+        raise HTTPException(409, "Fix sound is for the Linux media center")
+    if not st.get("ok"):
+        raise HTTPException(502, st.get("error") or "Couldn't read the sound setup")
+    if not st["card"]:
+        raise HTTPException(404, f"No sound card offers {st['want_profile']}. Set hdmi_audio.card in config.json")
+    steps = []
+    if FAKE:
+        FAKE_AUDIO.update(profile=st["want_profile"], sink=st["want_sink"])
+    else:
+        rc, out = _pactl("set-card-profile", st["card"], st["want_profile"])
+        steps.append({"cmd": f"set-card-profile {st['card']} {st['want_profile']}", "ok": rc == 0, "out": out})
+        time.sleep(0.4)  # give PipeWire a moment to make the HDMI output
+        _, sinks = _pactl("list", "short", "sinks")
+        sink = _hdmi_sink(st["card"], sinks)
+        rc, out = _pactl("set-default-sink", sink)
+        steps.append({"cmd": f"set-default-sink {sink}", "ok": rc == 0, "out": out})
+    after = audio_state()
+    _note_audio(after, why="Fix sound")
+    log.info("Sound: Fix sound from YT Buddy -> %s", "HDMI ✓" if after.get("hdmi") else f"still {after.get('sink')}")
+    return {**after, "steps": steps, "drops": AUDIO["drops"], "events": list(AUDIO["events"])}
+
+
+def _note_audio(st: dict, why: str = "") -> None:
+    """Log (and remember) every time the output or the card's profile changes, so drops leave a trail."""
+    old = AUDIO["state"]
+    AUDIO["state"] = st
+    if not st.get("ok") or not old or not old.get("ok"):
+        return
+    if (old["sink"], old["profile"]) == (st["sink"], st["profile"]):
+        return
+    ev = {"time": time.time(), "sink": [old["sink"], st["sink"]], "profile": [old["profile"], st["profile"]],
+          "hdmi": st["hdmi"], "why": why}
+    AUDIO["events"].append(ev)
+    if old["hdmi"] and not st["hdmi"]:
+        AUDIO["drops"] += 1
+    log.info("Sound: %s%soutput %s -> %s, card profile %s -> %s", "HDMI LOST: " if old["hdmi"] and not st["hdmi"] else
+             "", f"({why}) " if why else "", old["sink"] or "-", st["sink"] or "-", old["profile"] or "-",
+             st["profile"] or "-")
+
+
+def _watch_audio() -> None:
+    if IS_WIN:
+        return
+    while True:
+        try:
+            _note_audio(audio_state())
+        except Exception:
+            log.exception("audio watch")
+        time.sleep(max(3, float(CFG["hdmi_audio"].get("watch_seconds") or 15)))
+
+
+def audio_summary() -> Optional[dict]:
+    st = AUDIO["state"]
+    if IS_WIN or not st:
+        return None
+    last = next((e["time"] for e in reversed(AUDIO["events"]) if not e["hdmi"]), None)
+    return {"hdmi": st.get("hdmi"), "sink": st.get("sink"), "ok": st.get("ok"), "drops": AUDIO["drops"],
+            "last_drop": last}
+
+
 def apply_mutes(front: str) -> None:
     """Whatever's on screen gets sound; the other screens in mute_hidden get hushed."""
     wins = None if IS_WIN else WIN.windows()
@@ -813,6 +970,7 @@ async def lifespan(_app):
     threading.Thread(target=_ensure_pycaw, daemon=True).start()
     threading.Thread(target=_start_screens, daemon=True).start()
     threading.Thread(target=_poll_progress, daemon=True).start()
+    threading.Thread(target=_watch_audio, daemon=True).start()
     threading.Thread(target=scan, daemon=True).start()
     log.info("YT Buddy agent v%s listening on port %s (%s)", VERSION, CFG["port"], "Windows" if IS_WIN else "Linux")
     yield
@@ -849,7 +1007,7 @@ def status():
             movie["title"] = m["title"]
     return {"version": VERSION, "hostname": os.environ.get("COMPUTERNAME") or socket.gethostname(),
             "os": "windows" if IS_WIN else "linux", "front": front_screen(wins),
-            "screens": screens_out(wins), "vlc": movie or vlc, "time": time.time()}
+            "screens": screens_out(wins), "vlc": movie or vlc, "audio": audio_summary(), "time": time.time()}
 
 
 @app.get("/windows", dependencies=[Depends(auth)])
@@ -999,6 +1157,21 @@ def vlc(cmd: str, b: Optional[VlcBody] = None):
         raise HTTPException(400, f"Don't know how to {cmd}")
     time.sleep(0.15)
     return VLC_.status()
+
+
+@app.get("/audio", dependencies=[Depends(auth)])
+def audio():
+    """Where the sound is going, plus the last few output changes (Linux)."""
+    st = audio_state()
+    if st.get("ok"):
+        _note_audio(st)
+    return {**st, "drops": AUDIO["drops"], "events": list(AUDIO["events"])}
+
+
+@app.post("/audio/fix", dependencies=[Depends(auth)])
+def audio_fix():
+    """🔊 Put the sound back on the TV: card profile to HDMI, HDMI to the default output."""
+    return fix_audio()
 
 
 # ---------------------------------------------------------------- self-update (YT Buddy pushes its copy of this file)

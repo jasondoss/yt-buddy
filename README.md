@@ -70,6 +70,10 @@ prints an **address** and **key** for ⚙ → **Media center** → Connect.
   Browser windows open maximized, so you can minimize them and get to the desktop; `"browser_fullscreen": true` in
   `config.json` opens them fullscreen instead (F11 leaves fullscreen)
 - Muting hidden screens uses `pactl` (PulseAudio or PipeWire)
+- **🔊 Fix sound** (next to Pause everything) puts the TV's sound back on HDMI when the card slips to analog: it runs
+  `pactl set-card-profile <card> output:hdmi-stereo` and `pactl set-default-sink <that HDMI output>`. The button turns
+  orange when the TV isn't getting sound. Card, profile and output are in `hdmi_audio` in `config.json` (blank = find
+  them). Every change of output is logged in `agent.log` as `Sound:` (`HDMI LOST:` when it drops), to catch the culprit
 
 ## Media center agent (Windows)
 A small Python program on the media center PC that YT Buddy talks to. In PowerShell on that PC (no admin needed;
