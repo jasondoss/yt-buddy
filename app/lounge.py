@@ -105,6 +105,7 @@ class LoungeManager:
         self.history = History(DATA_DIR)
         self.later = Later(DATA_DIR)
         self.loved = Loved(DATA_DIR)
+        self.music = Loved(DATA_DIR, "music.json")  # 🎵 the music list: same shape as favorites
         self.state = AppState(DATA_DIR)
         self.last_cmd = time.time()
         self._last_poke = 0.0

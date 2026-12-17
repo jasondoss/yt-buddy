@@ -383,6 +383,27 @@ async def remove_loved(vid: str):
     return mgr.loved.data
 
 
+# ---------- 🎵 music list ----------
+@app.get("/api/music")
+async def music():
+    return mgr.music.data
+
+
+@app.post("/api/music")
+async def add_music(b: LaterBody):
+    vid = parse_video_id(b.id)
+    m = mgr.meta.get(vid, {})
+    mgr.music.add(vid, title=b.title or m.get("title"), channel=b.channel or m.get("author"),
+                  channel_id=b.channel_id or m.get("channel_id"), duration=b.duration)
+    return mgr.music.data
+
+
+@app.delete("/api/music/{vid}")
+async def remove_music(vid: str):
+    mgr.music.remove(vid)
+    return mgr.music.data
+
+
 @app.get("/api/later")
 async def later():
     return mgr.later.data

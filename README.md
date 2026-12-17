@@ -10,7 +10,7 @@ and it's a lot nicer to browse with than the YouTube app.
   "latest uploads" feed you can filter by group
 - **No Shorts**, ever: they're filtered out of search, channels and the feed
 - **⋮ menu** on every video: save for later, save/unsave its channel, go to channel, copy link, dislike
-- **❤️ Favorites**: tap the heart on any video; the header heart opens the list (Play all, 🔀 Shuffle, Queue all)
+- **❤️ Favorites** and **🎵 Music**: tap the heart or the note on any video; the header icons open each list (Play all, 🔀 Shuffle, Queue all)
 - **Save for later** list (marks videos watched when they play; Play all, Clear watched)
 - **Channel pages** with Latest / Popular
 - **🤮 Dislike**: purely therapeutic. YouTube never hears about it, but the thumbnail gets splattered.
@@ -107,7 +107,7 @@ it was on.
 |---|---|
 | `/opt/yt-buddy-src` | this repo (git checkout the app runs from) |
 | `/opt/yt-buddy/venv` | Python packages |
-| `/opt/yt-buddy/data` | pairing, saved channels, groups, history, later, dislikes (`auth.json`, `favorites.json`, `groups.json`, `history.json`, `later.json`, `loved.json`, `dislikes.json`, `dislikes_info.json`, `state.json`) |
+| `/opt/yt-buddy/data` | pairing, saved channels, groups, history, later, dislikes (`auth.json`, `favorites.json`, `groups.json`, `history.json`, `later.json`, `loved.json`, `music.json`, `dislikes.json`, `dislikes_info.json`, `state.json`) |
 | `/opt/yt-buddy/env` | your settings: `YTBUDDY_PORT`, `YTBUDDY_NAME` (what the TV shows). Updates never overwrite it |
 | `/opt/yt-buddy/update` | updater request/status files |
 
@@ -149,6 +149,8 @@ After editing `env`: `systemctl restart yt-buddy`. Logs: `journalctl -u yt-buddy
 | POST | /api/feed/seen | – (mark Subs as seen) |
 | GET / POST | /api/loved | `{"id": "<id or link>", "title": "…", "channel": "…"}` (❤️ favorites) |
 | DELETE | /api/loved/{id} | – |
+| GET / POST | /api/music | same as /api/loved (🎵 music list) |
+| DELETE | /api/music/{id} | – |
 | GET / POST | /api/later | `{"id": "<id or link>", "title": "…", "channel": "…"}` |
 | DELETE | /api/later/{id} | – |
 | POST | /api/later/clear-watched | – |

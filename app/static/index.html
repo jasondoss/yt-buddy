@@ -133,9 +133,9 @@
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   body.wide #remoteView > .tabs:not(.side-tabs) { display: none; }
   body.wide .side-tabs { display: flex; grid-column: 3; grid-row: 1; margin-bottom: 0; }
-  body.wide #tab-search, body.wide #tab-channel, body.wide #tab-settings, body.wide #tab-loved { grid-column: 1; grid-row: 1 / 3; }
+  body.wide #tab-search, body.wide #tab-channel, body.wide #tab-settings { grid-column: 1; grid-row: 1 / 3; }
   body.wide #tab-player { grid-column: 2; grid-row: 1 / 3; }
-  body.wide #tab-subs, body.wide #tab-later, body.wide #tab-history { grid-column: 3; grid-row: 2; }
+  body.wide #tab-subs, body.wide #tab-later, body.wide #tab-history, body.wide #tab-loved, body.wide #tab-music { grid-column: 3; grid-row: 2; }
   body.wide #remoteView > [id^="tab-"] { overflow-y: auto; min-height: 0; padding-right: 4px; scrollbar-width: thin; scrollbar-color: #333 transparent; }
   body.wide #remoteView > [id^="tab-"] > .card:last-child { margin-bottom: 0; }
   .qrow { display: flex; gap: 10px; align-items: center; padding: 6px 0; font-size: 13px; }
@@ -415,6 +415,16 @@
   .heart-bit { position: fixed; z-index: 95; pointer-events: none; line-height: 1; }
   .big-toggle { font-size: 14px; color: var(--text); gap: 10px; }
   .big-toggle input { width: 18px; height: 18px; accent-color: var(--accent); }
+  /* 🎵 music list */
+  .nico { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+  .note.on .nico, .music-btn.has .nico, .music-h .nico { fill: #a78bfa; stroke: #a78bfa; }
+  .note.on { color: #a78bfa; }
+  .music-btn b { background: #2a2440; color: #c4b5fd; }
+  .np-music.on { background: #241d3a; border-color: #4c3a8a; }
+  .side-ico { flex: 0 0 44px !important; padding: 9px 0 !important; }
+  .side-tabs .side-ico.active[data-side="loved"] .hico { fill: #ff3b6b; stroke: #ff3b6b; }
+  .side-tabs .side-ico.active[data-side="music"] .hico { fill: #a78bfa; stroke: #a78bfa; }
+  body.wide #lovedBack, body.wide #musicBack { display: none; }
   .x { flex: 0 0 auto !important; width: 34px; color: var(--dim); }
 
   /* ---------- media center: screens + movies ---------- */
@@ -515,6 +525,7 @@
     <div style="display:flex;gap:8px;align-items:center">
       <button id="updPill" class="updpill hidden" title="A newer YT Buddy is on GitHub">↑ Update</button>
       <div id="pill" class="pill"><span class="dot"></span><span id="pillText">…</span></div>
+      <button id="musicBtn" class="gear loved-btn music-btn" title="Music"><svg viewBox="0 0 24 24" class="hico nico"><path d="M9 18.5a3 3 0 1 1-2-2.83V5.2l12-2.4v12.7a3 3 0 1 1-2-2.83V7.4L9 9v9.5z"/></svg><b id="musicN" class="hidden"></b></button>
       <button id="lovedBtn" class="gear loved-btn" title="Favorites"><svg viewBox="0 0 24 24" class="hico"><path d="M12 20.6l-1.3-1.2C5.4 14.6 2 11.5 2 7.7 2 4.6 4.4 2.2 7.5 2.2c1.7 0 3.4.8 4.5 2.1 1.1-1.3 2.8-2.1 4.5-2.1 3.1 0 5.5 2.4 5.5 5.5 0 3.8-3.4 6.9-8.7 11.7L12 20.6z"/></svg><b id="lovedN" class="hidden"></b></button>
       <button id="bell" class="gear bell hidden" title="New in Subs">🔔<b id="bellN" class="hidden"></b></button>
       <button id="gear" class="gear" title="Settings">⚙</button>
@@ -549,6 +560,8 @@
       <button data-side="movies" class="hidden mc-tab">Movies</button>
       <button data-side="later">Later</button>
       <button data-side="history">History</button>
+      <button data-side="loved" class="side-ico" title="Favorites"><svg viewBox="0 0 24 24" class="hico"><path d="M12 20.6l-1.3-1.2C5.4 14.6 2 11.5 2 7.7 2 4.6 4.4 2.2 7.5 2.2c1.7 0 3.4.8 4.5 2.1 1.1-1.3 2.8-2.1 4.5-2.1 3.1 0 5.5 2.4 5.5 5.5 0 3.8-3.4 6.9-8.7 11.7L12 20.6z"/></svg></button>
+      <button data-side="music" class="side-ico" title="Music"><svg viewBox="0 0 24 24" class="hico nico"><path d="M9 18.5a3 3 0 1 1-2-2.83V5.2l12-2.4v12.7a3 3 0 1 1-2-2.83V7.4L9 9v9.5z"/></svg></button>
     </div>
 
     <div id="tab-search">
@@ -619,6 +632,18 @@
       <div class="card">
         <div id="lovedList"></div>
         <div id="lovedStatus" class="spin hidden"></div>
+      </div>
+    </div>
+
+    <div id="tab-music" class="hidden">
+      <button id="musicBack" class="back">‹ Back</button>
+      <div class="card">
+        <div class="sec-h"><h2 class="loved-h music-h"><svg viewBox="0 0 24 24" class="hico nico"><path d="M9 18.5a3 3 0 1 1-2-2.83V5.2l12-2.4v12.7a3 3 0 1 1-2-2.83V7.4L9 9v9.5z"/></svg> Music <span id="musicCount" class="muted small"></span></h2></div>
+        <div class="row mt"><button id="musicPlay" class="primary">▶ Play all</button><button id="musicShuffle">🔀 Shuffle</button><button id="musicQueue">+ Queue all</button></div>
+      </div>
+      <div class="card">
+        <div id="musicList"></div>
+        <div id="musicStatus" class="spin hidden"></div>
       </div>
     </div>
 
@@ -701,6 +726,7 @@
           <button id="npLater">🕒 Save for later</button>
           <button id="npPuke" class="puke-btn">🤮 Dislike</button>
           <button id="npLove" class="np-share np-love heart" title="Favorite"><svg viewBox="0 0 24 24" class="hico"><path d="M12 20.6l-1.3-1.2C5.4 14.6 2 11.5 2 7.7 2 4.6 4.4 2.2 7.5 2.2c1.7 0 3.4.8 4.5 2.1 1.1-1.3 2.8-2.1 4.5-2.1 3.1 0 5.5 2.4 5.5 5.5 0 3.8-3.4 6.9-8.7 11.7L12 20.6z"/></svg></button>
+          <button id="npMusic" class="np-share np-music note" title="Add to Music"><svg viewBox="0 0 24 24" class="hico nico"><path d="M9 18.5a3 3 0 1 1-2-2.83V5.2l12-2.4v12.7a3 3 0 1 1-2-2.83V7.4L9 9v9.5z"/></svg></button>
           <button id="npShare" class="np-share" title="Copy a link to this spot in the video"><svg viewBox="0 0 24 24" class="shico"><path d="M12 3l4.5 4.5-1.4 1.4L13 6.8V15h-2V6.8L8.9 8.9 7.5 7.5 12 3zM5 13h2v6h10v-6h2v8H5v-8z"/></svg></button>
         </div>
         <button id="npSkip" class="skip-btn hidden">⏭ Skip this garbage</button>
@@ -893,6 +919,8 @@ function render() {
     $("npSkip").classList.toggle("hidden", !lvl);
     const loved = lovedIds.has(S.video_id);
     $("npLove").classList.toggle("on", loved); $("npLove").title = loved ? "Unfavorite" : "Favorite";
+    const mus = musicIds.has(S.video_id);
+    $("npMusic").classList.toggle("on", mus); $("npMusic").title = mus ? "Remove from Music" : "Add to Music";
     const lat = laterIds.has(S.video_id);
     $("npLater").textContent = lat ? "✓ Saved for later" : "🕒 Save for later";
     $("npLater").classList.toggle("on-later", lat);
@@ -977,12 +1005,12 @@ document.querySelectorAll("[data-key]").forEach(b => b.onclick = () => api("/api
 
 
 // tabs: one at a time on a phone; Search | Playing | Subs/History side by side on a wide screen
-const TABS = ["search", "subs", "later", "history", "player", "channel", "settings", "movies", "loved"];
+const TABS = ["search", "subs", "later", "history", "player", "channel", "settings", "movies", "loved", "music"];
 let SWIPE_ORDER = ["search", "player", "subs", "later", "history"];
-const LEFT = ["search", "channel", "settings", "loved"], RIGHT = ["subs", "later", "history", "movies"];
+const LEFT = ["search", "channel", "settings"], RIGHT = ["subs", "later", "history", "movies", "loved", "music"];
 const wide = matchMedia("(min-width: 1100px)");
 let prevTab = "search", leftTab = "search", rightTab = "subs";
-const isOverlay = t => t === "channel" || t === "settings" || t === "loved";
+const isOverlay = t => t === "channel" || t === "settings" || t === "loved" || t === "music";
 
 function applyLayout(anim) {
   document.body.classList.toggle("wide", wide.matches);
@@ -1008,6 +1036,7 @@ function setTab(t, anim) {
   if (t === "history") loadHist();
   if (t === "later") loadLater();
   if (t === "loved") loadLoved();
+  if (t === "music") loadMusic();
   if (t === "settings") { drawUpd(); drawMcSettings(); drawKeep(); }
   if (t === "movies") loadMovies();
   if (wide.matches) $("tab-" + t).scrollTop = 0; else window.scrollTo(0, 0);
@@ -1099,7 +1128,7 @@ function resultHTML(r, opts = {}) {
   return `<div class="res${opts.cls ? " " + opts.cls : ""}${seenCls}" data-id="${esc(r.id)}">
     <div class="th${r.live ? " is-live" : ""}${lvl ? " gross" : ""}${lvl > 1 ? " stinky" : ""}" style="background-image:url(${esc(thumb)})">${badge}${wtag}${wbar}${lvl ? pukeHTML(r.id, false, lvl) : ""}</div>
     <div class="info">
-      <div class="trow"><div class="t">${opts.isNew ? '<span class="new-dot" title="New since you last looked"></span>' : ""}${esc(cleanTitle(r.title) || r.id)}</div><button class="kebab heart${lovedIds.has(r.id) ? " on" : ""}" data-love title="${lovedIds.has(r.id) ? "Unfavorite" : "Favorite"}"><svg viewBox="0 0 24 24" class="hico"><path d="M12 20.6l-1.3-1.2C5.4 14.6 2 11.5 2 7.7 2 4.6 4.4 2.2 7.5 2.2c1.7 0 3.4.8 4.5 2.1 1.1-1.3 2.8-2.1 4.5-2.1 3.1 0 5.5 2.4 5.5 5.5 0 3.8-3.4 6.9-8.7 11.7L12 20.6z"/></svg></button><button class="kebab" data-menu title="More">⋮</button></div>
+      <div class="trow"><div class="t">${opts.isNew ? '<span class="new-dot" title="New since you last looked"></span>' : ""}${esc(cleanTitle(r.title) || r.id)}</div><button class="kebab heart${lovedIds.has(r.id) ? " on" : ""}" data-love title="${lovedIds.has(r.id) ? "Unfavorite" : "Favorite"}"><svg viewBox="0 0 24 24" class="hico"><path d="M12 20.6l-1.3-1.2C5.4 14.6 2 11.5 2 7.7 2 4.6 4.4 2.2 7.5 2.2c1.7 0 3.4.8 4.5 2.1 1.1-1.3 2.8-2.1 4.5-2.1 3.1 0 5.5 2.4 5.5 5.5 0 3.8-3.4 6.9-8.7 11.7L12 20.6z"/></svg></button><button class="kebab note${musicIds.has(r.id) ? " on" : ""}" data-music title="${musicIds.has(r.id) ? "Remove from Music" : "Add to Music"}"><svg viewBox="0 0 24 24" class="hico nico"><path d="M9 18.5a3 3 0 1 1-2-2.83V5.2l12-2.4v12.7a3 3 0 1 1-2-2.83V7.4L9 9v9.5z"/></svg></button><button class="kebab" data-menu title="More">⋮</button></div>
       ${ch ? `<div class="m">${chHTML}</div>` : ""}
       ${meta ? `<div class="m${r.live && !opts.meta ? " live-m" : r.upcoming && !opts.meta ? " up-m" : ""}">${esc(meta)}</div>` : ""}
       <div class="acts"><button class="primary" data-act="play">Play</button><button data-act="queue">Queue</button>${opts.extra || ""}</div>
@@ -1184,6 +1213,7 @@ document.addEventListener("click", ev => {
   const row = ev.target.closest(".res"); if (!row) return;
   if (ev.target.closest("[data-menu]")) { videoMenu(row.dataset.id); return; }
   if (ev.target.closest("[data-love]")) { toggleLove(row.dataset.id, ev.target.closest("[data-love]")); return; }
+  if (ev.target.closest("[data-music]")) { toggleMusic(row.dataset.id, ev.target.closest("[data-music]")); return; }
   if (ev.target.closest("[data-ldel]")) { removeLater(row.dataset.id); return; }
   if (ev.target.closest("[data-hist]")) { removeHist(ev.target.closest("[data-hist]").dataset.hist); return; }
   const act = ev.target.closest("[data-act]");
@@ -2024,10 +2054,11 @@ function drawLoved() {
   markPlaying(true);
 }
 /** Little hearts burst out of the button (or a heart breaks, when un-loving). */
-function heartBurst(btn, on) {
+function heartBurst(btn, on, kind = "love") {
   if (!btn || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   const r = btn.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-  const bits = on ? Array.from({ length: 9 }, (_, i) => ["❤️", "💖", "💕", "💗", "✨"][i % 5]) : ["💔"];
+  const pal = kind === "music" ? ["🎵", "🎶", "🎸", "🎹", "🎼", "🥁", "🎷"] : ["❤️", "💖", "💕", "💗", "✨"];
+  const bits = on ? Array.from({ length: 9 }, (_, i) => pal[i % pal.length]) : [kind === "music" ? "🔇" : "💔"];
   bits.forEach((e, i) => {
     const el = document.createElement("span");
     el.textContent = e; el.className = "heart-bit";
@@ -2058,7 +2089,7 @@ async function toggleLove(id, btn = null) {
     toast(on ? "❤️ Added to Favorites" : "💔 Removed from Favorites");
   } catch (e) { toast(e.message); }
 }
-$("lovedBtn").onclick = () => tab === "loved" || (wide.matches && leftTab === "loved") ? goBack() : setTab("loved");
+$("lovedBtn").onclick = () => (wide.matches ? rightTab === "loved" : tab === "loved") ? (wide.matches ? setTab("subs") : goBack()) : setTab("loved");
 $("lovedBack").onclick = goBack;
 $("npLove").onclick = () => S?.video_id && toggleLove(S.video_id, $("npLove"));
 $("lovedPlay").onclick = () => playList(lovedData, true);
@@ -2069,6 +2100,46 @@ $("lovedShuffle").onclick = () => {
   playList(list, true);
 };
 loadLoved();
+
+// ---------- 🎵 music list (same idea as favorites) ----------
+var musicIds = new Set(), musicData = [];
+function setMusic(list) {
+  musicData = list; musicIds = new Set(list.map(v => v.id));
+  $("musicN").textContent = list.length > 99 ? "99+" : list.length; $("musicN").classList.toggle("hidden", !list.length);
+  $("musicBtn").classList.toggle("has", list.length > 0);
+  drawMusic(); render();
+}
+async function loadMusic() { try { setMusic(await api("/api/music")); } catch (e) { toast(e.message); } }
+function drawMusic() {
+  $("musicList").innerHTML = musicData.map(v => resultHTML(v, { meta: "🎵 " + ago(v.added) })).join("");
+  $("musicCount").textContent = musicData.length ? `${musicData.length}` : "";
+  $("musicStatus").textContent = "No music yet. Tap the ♪ on any video.";
+  $("musicStatus").classList.toggle("hidden", musicData.length > 0);
+  ["musicPlay", "musicShuffle", "musicQueue"].forEach(id => $(id).disabled = !musicData.length);
+  markPlaying(true);
+}
+async function toggleMusic(id, btn = null) {
+  const on = !musicIds.has(id), v = vidInfo[id] || { id }, cur = S?.video_id === id;
+  heartBurst(btn || (cur ? $("npMusic") : null), on, "music");
+  try {
+    setMusic(on ? await api("/api/music", { id, title: v.title || (cur ? S.title : null), channel: v.channel || (cur ? S.author : null),
+        channel_id: v.channel_id || (cur ? S.channel_id : null), duration: v.duration || null })
+      : await api(`/api/music/${encodeURIComponent(id)}`, null, "DELETE"));
+    document.querySelectorAll(`.res[data-id="${CSS.escape(id)}"] [data-music]`).forEach(b => { b.classList.toggle("on", on); b.title = on ? "Remove from Music" : "Add to Music"; });
+    toast(on ? ["🎶 Added to Music", "🎸 Rock on. Added to Music", "🎵 Into the playlist it goes"][Math.floor(Math.random() * 3)] : "🔇 Removed from Music");
+  } catch (e) { toast(e.message); }
+}
+$("musicBtn").onclick = () => (wide.matches ? rightTab === "music" : tab === "music") ? (wide.matches ? setTab("subs") : goBack()) : setTab("music");
+$("musicBack").onclick = goBack;
+$("npMusic").onclick = () => S?.video_id && toggleMusic(S.video_id, $("npMusic"));
+$("musicPlay").onclick = () => playList(musicData, true);
+$("musicQueue").onclick = () => playList(musicData, false);
+$("musicShuffle").onclick = () => {
+  const list = [...musicData];
+  for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; }
+  playList(list, true);
+};
+loadMusic();
 
 // ---------- "Are you still watching?" defense ----------
 function keepSavesText(n) {
@@ -2150,6 +2221,7 @@ function videoMenu(id) {
       ${item("play", "▶", "Play now")}
       ${item("queue", "＋", "Add to queue")}
       ${item("love", lovedIds.has(id) ? "💔" : "❤️", lovedIds.has(id) ? "Remove from Favorites" : "Add to Favorites")}
+      ${item("music", musicIds.has(id) ? "🔇" : "🎵", musicIds.has(id) ? "Remove from Music" : "Add to Music")}
       ${item("later", lat ? "✓" : "🕒", lat ? "Remove from Save for later" : "Save for later")}
       ${cid ? item("fav", fav ? "★" : "☆", `${fav ? "Unsave" : "Save"} channel: ${esc(ch)}`) : ""}
       ${cid ? item("chan", "📺", `Go to ${esc(ch)}`) : ""}
@@ -2164,6 +2236,7 @@ function videoMenu(id) {
     else if (m === "queue") sendId(id, true);
     else if (m === "later") toggleLater(id);
     else if (m === "love") toggleLove(id);
+    else if (m === "music") toggleMusic(id);
     else if (m === "fav") toggleFav(cid, v.channel, null);
     else if (m === "chan") openChannel(cid, v.channel);
     else if (m === "copy") toast(await copyText(`https://youtu.be/${id}`) ? "Link copied" : `https://youtu.be/${id}`);

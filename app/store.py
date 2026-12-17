@@ -182,8 +182,8 @@ class History(JsonStore):
 class Loved(JsonStore):
     """❤️ favorite videos, newest first: [{id, title, channel, channel_id, duration, added}]."""
 
-    def __init__(self, data_dir: Path):
-        super().__init__(data_dir / "loved.json", [])
+    def __init__(self, data_dir: Path, filename: str = "loved.json"):
+        super().__init__(data_dir / filename, [])
 
     def has(self, vid: str) -> bool:
         return any(v["id"] == vid for v in self.data)
