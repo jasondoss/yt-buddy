@@ -1234,7 +1234,7 @@ function sortShown() {
 // links pasted into search: a video shows as one card, a channel opens its page
 const VIDEO_LINK = /(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|live\/|embed\/)|youtu\.be\/|music\.youtube\.com\/watch\?(?:.*&)?v=)([A-Za-z0-9_-]{11})/i;
 const CHANNEL_LINK = /^(?:https?:\/\/)?(?:www\.|m\.)?youtube\.com\/(?:@[\w.-]+|channel\/UC[\w-]{22}|c\/[\w.-]+|user\/[\w.-]+)\/?(?:[?#].*)?$|^@[\w.-]{3,}$/i;
-async function openLink(q) {
+async function openLink(q, autoplay = false) {
   const v = q.match(VIDEO_LINK);
   if (v) {
     lastQ = ""; nextTok = null; shown = [];
@@ -1248,6 +1248,8 @@ async function openLink(q) {
       $("results").innerHTML = `<div class="link-note">🔗 From your link</div>` + resultHTML(info);
       $("sstatus").classList.add("hidden");
       markPlaying(true); render();
+      // pressed Search (or Enter) on a video link: you clearly want it on, so put it on
+      if (autoplay && S?.connected) sendId(info.id, false, $("results").querySelector(".res"));
     } catch (e) { $("sstatus").textContent = e.message; }
     return true;
   }
@@ -1259,10 +1261,10 @@ async function openLink(q) {
   return false;
 }
 
-async function doSearch(q, more = false, emptyStreak = 0) {
+async function doSearch(q, more = false, emptyStreak = 0, autoplay = false) {
   if (loading) return;
   q = (q || "").trim();
-  if (!more && (VIDEO_LINK.test(q) || CHANNEL_LINK.test(q))) { $("q").blur(); return openLink(q); }
+  if (!more && (VIDEO_LINK.test(q) || CHANNEL_LINK.test(q))) { $("q").blur(); return openLink(q, autoplay); }
   if (!more) { if (!q) return; lastQ = q; nextTok = null; shown = []; $("results").innerHTML = ""; addRecent(q); $("q").blur(); }
   loading = true;
   $("resultsCard").classList.remove("hidden");
@@ -1304,7 +1306,7 @@ try { if (localStorage.getItem("ytr-fTime") === "live") { localStorage.setItem("
     if (lastQ) doSearch(lastQ);
   };
 });
-$("sform").addEventListener("submit", ev => { ev.preventDefault(); doSearch($("q").value); });
+$("sform").addEventListener("submit", ev => { ev.preventDefault(); doSearch($("q").value, false, 0, true); });
 // ✕ clears the box (and puts the cursor back in it)
 const syncClear = () => $("qClear").classList.toggle("hidden", !$("q").value);
 $("q").addEventListener("input", syncClear);
