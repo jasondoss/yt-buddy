@@ -62,6 +62,10 @@ prints an **address** and **key** for ⚙ → **Media center** → Connect.
 - youtube.com/tv only stays put for browsers that look like a TV, so the agent opens the YouTube window with a TV user
   agent (`tv_user_agent`) in its own Chrome profile (`chrome-tv` in the agent folder), leaving YouTube TV and the rest
   of Chrome alone. Extensions such as h264ify go in that profile separately
+- YouTube TV gets a profile of its own too (`chrome-yttv`, `yttv_chrome_profile`), as plain desktop Chrome, so your
+  everyday Chrome's synced extensions stay out of it and its sound can be muted apart from YouTube's
+- Switching away from YouTube TV pauses it, and switching back picks it up again (`pause_on_leave`); it uses the desktop's
+  media controls (MPRIS, via `gdbus`), so a show you paused yourself stays paused. **🙈 Pause everything** pauses it too
 - Lives in `~/.local/share/ytbuddy-agent`: `config.json`, `watched.json`, `agent.log`, and `run.sh`, which keeps it
   running (it restarts the agent after a crash or an **↑ Update agent** from YT Buddy)
 - Chrome launch flags (`launch` per screen in `config.json`) can include VAAPI switches for older Intel graphics; edit freely.

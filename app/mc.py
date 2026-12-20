@@ -151,7 +151,11 @@ async def panic():
         movie = True
     except HTTPException:
         movie = False
-    return {"youtube": yt, "movie": movie}
+    try:  # YouTube TV and other browser screens (agent v11+; older agents just don't have it)
+        others = (await agent("POST", "/media/pause", {}, timeout=6)).get("paused") or []
+    except HTTPException:
+        others = []
+    return {"youtube": yt, "movie": movie, "others": others}
 
 
 # ---------- sound (Linux media center: the TV's HDMI audio sometimes slips back to analog) ----------

@@ -42,7 +42,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-VERSION = 10  # bump when this file changes, so YT Buddy offers to push the new one
+VERSION = 11  # bump when this file changes, so YT Buddy offers to push the new one
 
 HERE = Path(__file__).resolve().parent
 CONFIG_FILE = Path(os.environ.get("MC_AGENT_CONFIG", HERE / "config.json"))
@@ -96,6 +96,14 @@ if not IS_WIN:
         "tv_user_agent": "Mozilla/5.0 (SMART-TV; Linux; Tizen 5.0) AppleWebKit/538.1 (KHTML, like Gecko) "
                          "Version/5.0 NativeTVAds Safari/538.1",
         "tv_chrome_profile": "",
+        # YouTube TV (tv.youtube.com) gets a Chrome profile of its own too, so your everyday Chrome's synced extensions
+        # stay out of it (they ate the CPU on Gus) and it has its own sound stream. "" = <agent folder>/chrome-yttv,
+        # "none" = your normal profile. yttv_user_agent "" = plain desktop Chrome, which is what tv.youtube.com expects.
+        "yttv_chrome_profile": "",
+        "yttv_user_agent": "",
+        # browser screens that get paused when you switch away and picked up again when you come back (YouTube itself
+        # is paused by YT Buddy through its TV link). Live TV resumes from where you left it, like a DVR.
+        "pause_on_leave": ["yttv"],
         # false = browser windows open maximized (minimize/restore like any window); true = fullscreen (F11 to leave)
         "browser_fullscreen": False,
         "chrome_flags": VAAPI_FLAGS,
@@ -346,7 +354,7 @@ class X11:
         order = {wid: i for i, wid in enumerate(self._stacking())}
         out = []
         for w in self.parse_wmctrl(self._run("wmctrl", "-lpx")):
-            w["proc"] = self._proc(w.pop("pid"))
+            w["proc"] = self._proc(w["pid"])
             if w["exe"] in self.SKIP or w["proc"] in self.SKIP or w["proc"].startswith("python"):
                 continue
             w["front"] = w["hwnd"] == fg
@@ -444,17 +452,27 @@ def launch_args(screen: dict) -> list[str]:
         args = with_chrome_flags(args, CFG.get("chrome_flags") or [])
         if not CFG.get("gpu_video"):
             args = without_vaapi(args)
-    ua = CFG.get("tv_user_agent") or ""
-    wants_tv = any(re.search(r"youtube\.com/tv\b", a) and "tv.youtube.com" not in a for a in args)
-    if not ua or not is_chrome or not wants_tv or any(a.startswith("--user-agent") for a in args):
+    if not is_chrome:
         return args
-    extra = [f"--user-agent={ua}", "--no-first-run", "--no-default-browser-check"]
-    prof = CFG.get("tv_chrome_profile") or ""
+    if any("tv.youtube.com" in a for a in args):  # YouTube TV: own profile, normal desktop Chrome
+        return _with_profile(args, CFG.get("yttv_user_agent") or "", CFG.get("yttv_chrome_profile") or "", "chrome-yttv")
+    ua = CFG.get("tv_user_agent") or ""
+    wants_tv = any(re.search(r"youtube\.com/tv\b", a) for a in args)
+    if not ua or not wants_tv:
+        return args
+    return _with_profile(args, ua, CFG.get("tv_chrome_profile") or "", "chrome-tv")
+
+
+def _with_profile(args: list[str], ua: str, prof: str, default_dir: str) -> list[str]:
+    """Give a Chrome window its own profile folder (and user agent, if any). Things already in the command win."""
+    extra = ["--no-first-run", "--no-default-browser-check"]
+    if ua and not any(a.startswith("--user-agent") for a in args):
+        extra.insert(0, f"--user-agent={ua}")
     if prof.lower() != "none" and not any(a.startswith("--user-data-dir") for a in args):
-        prof_dir = Path(os.path.expanduser(prof)) if prof else HERE / "chrome-tv"
+        prof_dir = Path(os.path.expanduser(prof)) if prof else HERE / default_dir
         prof_dir.mkdir(parents=True, exist_ok=True)
         extra.append(f"--user-data-dir={prof_dir}")
-    return args[:1] + extra + args[1:]
+    return args[:1] + [a for a in extra if a not in args] + args[1:]
 
 
 def spawn(args: list[str]) -> subprocess.Popen:
@@ -614,14 +632,38 @@ def mixer_name(name: str, wins: Optional[list[dict]] = None) -> str:
     """The program a screen's sound comes from, as the mixer knows it."""
     if IS_WIN:
         return (CFG["screens"].get(name) or {}).get("exe", "").lower()
-    w = find_window(name, wins)
-    return (w or {}).get("proc", "")
+    w = find_window(name, wins) or {}
+    # Chrome windows from different profiles are different browsers with their own sound streams: tell them apart
+    # by the browser's process id, not just "chrome"
+    return f"pid:{w['pid']}" if str(w.get("pid", "")).isdigit() and w.get("pid") != "0" else w.get("proc", "")
 
 
-def pactl_streams(out: str) -> list[tuple[int, str]]:
-    """(stream #, program) from `pactl -f json list sink-inputs`, or from the plain-text listing."""
+def _parent(pid: int) -> int:
     try:
-        return [(int(i["index"]), (i.get("properties") or {}).get("application.process.binary", "").lower())
+        stat = Path(f"/proc/{pid}/stat").read_text()
+        return int(stat.rsplit(")", 1)[1].split()[1])
+    except (OSError, ValueError, IndexError):
+        return 0
+
+
+def comes_from(pid: int, root: int) -> bool:
+    """Is process pid the browser root itself, or one of its children (Chrome's sound comes from a helper process)?"""
+    for _ in range(12):
+        if pid == root:
+            return True
+        if pid <= 1:
+            return False
+        pid = _parent(pid)
+    return False
+
+
+def pactl_streams(out: str) -> list[tuple[int, str, int]]:
+    """(stream #, program, process id) from `pactl -f json list sink-inputs`, or from the plain-text listing."""
+    def num(v) -> int:
+        return int(v) if str(v).isdigit() else 0
+    try:
+        return [(int(i["index"]), (i.get("properties") or {}).get("application.process.binary", "").lower(),
+                 num((i.get("properties") or {}).get("application.process.id", "")))
                 for i in json.loads(out)]
     except (ValueError, TypeError, KeyError):
         pass
@@ -630,10 +672,13 @@ def pactl_streams(out: str) -> list[tuple[int, str]]:
         m = re.match(r"Sink Input #(\d+)", line.strip())
         if m:
             cur = int(m.group(1))
-            streams.append((cur, ""))
+            streams.append((cur, "", 0))
         m = re.search(r'application\.process\.binary = "([^"]*)"', line)
         if m and cur is not None:
-            streams[-1] = (cur, m.group(1).lower())
+            streams[-1] = (cur, m.group(1).lower(), streams[-1][2])
+        m = re.search(r'application\.process\.id = "(\d+)"', line)
+        if m and cur is not None:
+            streams[-1] = (cur, streams[-1][1], int(m.group(1)))
     return streams
 
 
@@ -645,8 +690,9 @@ def _set_mute_linux(prog: str, mute: bool) -> bool:
     except (OSError, subprocess.TimeoutExpired):
         return False
     hit = False
-    for idx, binary in pactl_streams(r.stdout):
-        if binary == prog:
+    root = int(prog[4:]) if prog.startswith("pid:") and prog[4:].isdigit() else 0
+    for idx, binary, pid in pactl_streams(r.stdout):
+        if (comes_from(pid, root) if root else binary == prog):
             subprocess.run(["pactl", "set-sink-input-mute", str(idx), "1" if mute else "0"], capture_output=True)
             hit = True
     return hit
@@ -676,6 +722,103 @@ def set_mute(name: str, mute: bool, prog: Optional[str] = None) -> bool:
             pass
     MUTED[name] = mute
     return hit
+
+
+# ---------------------------------------------------------------- play/pause a browser screen (Linux)
+# Chrome tells the desktop about whatever it's playing over MPRIS (the thing media keys and the panel's player widget
+# use), one per browser named org.mpris.MediaPlayer2.chromium.instance<browser pid>. So we can pause YouTube TV
+# without poking at the page, and only that browser, because it runs in its own profile.
+PAUSED_BY_US: set[str] = set()   # screens we paused on the way out, to pick back up when you come back
+MPRIS = "org.mpris.MediaPlayer2"
+FAKE_MPRIS: dict[int, str] = {}  # tests: browser pid -> "Playing" / "Paused"
+
+
+def _bus_env() -> dict:
+    env = dict(os.environ)
+    if "DBUS_SESSION_BUS_ADDRESS" not in env:  # started over SSH: use the desktop's session bus
+        bus = Path(f"/run/user/{os.getuid()}/bus")
+        if bus.exists():
+            env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={bus}"
+    return env
+
+
+def _gdbus(dest: str, path: str, method: str, *args: str) -> tuple[int, str]:
+    try:
+        r = subprocess.run(["gdbus", "call", "--session", "--dest", dest, "--object-path", path, "--method", method,
+                            *args], capture_output=True, text=True, timeout=3, env=_bus_env())
+        return r.returncode, (r.stdout or r.stderr).strip()
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 1, str(e)
+
+
+def mpris_players() -> dict[int, str]:
+    """{browser pid: bus name} for every Chrome/Chromium that's talking MPRIS right now."""
+    if FAKE:
+        return {pid: f"{MPRIS}.chromium.instance{pid}" for pid in FAKE_MPRIS}
+    rc, out = _gdbus("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus.ListNames")
+    if rc != 0:
+        return {}
+    return {int(pid): name for name, pid in re.findall(r"'(org\.mpris\.MediaPlayer2\.chromium\.instance(\d+))'", out)}
+
+
+def _player_for(name: str, wins: Optional[list[dict]] = None) -> tuple[int, str]:
+    w = find_window(name, wins) or {}
+    root = int(w["pid"]) if str(w.get("pid", "")).isdigit() else 0
+    if not root:
+        return 0, ""
+    for pid, bus in mpris_players().items():
+        if comes_from(pid, root) or comes_from(root, pid):
+            return pid, bus
+    return 0, ""
+
+
+def playback(name: str, wins: Optional[list[dict]] = None) -> str:
+    """"Playing", "Paused", "Stopped", or "" when the screen isn't playing anything we can see."""
+    pid, bus = _player_for(name, wins)
+    if not bus:
+        return ""
+    if FAKE:
+        return FAKE_MPRIS.get(pid, "")
+    rc, out = _gdbus(bus, "/org/mpris/MediaPlayer2", "org.freedesktop.DBus.Properties.Get",
+                     f"{MPRIS}.Player", "PlaybackStatus")
+    m = re.search(r"'(\w+)'", out) if rc == 0 else None
+    return m.group(1) if m else ""
+
+
+def media(name: str, action: str, wins: Optional[list[dict]] = None) -> bool:
+    """action = "Pause" or "Play" (never a toggle, so we can't start something you'd stopped)."""
+    if IS_WIN:
+        return False
+    pid, bus = _player_for(name, wins)
+    if not bus:
+        return False
+    if FAKE:
+        FAKE_MPRIS[pid] = "Paused" if action == "Pause" else "Playing"
+        return True
+    rc, out = _gdbus(bus, "/org/mpris/MediaPlayer2", f"{MPRIS}.Player.{action}")
+    if rc != 0:
+        log.info("Couldn't %s %s: %s", action.lower(), name, out[:200])
+    return rc == 0
+
+
+def pause_on_leave(leaving: Optional[str], going: str, wins: list[dict]) -> Optional[str]:
+    """Switching away from YouTube TV (or anything in pause_on_leave): pause it if it's playing. Returns its name."""
+    if IS_WIN or not leaving or leaving == going or leaving not in (CFG.get("pause_on_leave") or []):
+        return None
+    if playback(leaving, wins) == "Playing" and media(leaving, "Pause", wins):
+        PAUSED_BY_US.add(leaving)
+        log.info("Paused %s on the way to %s", leaving, going)
+        return leaving
+    return None
+
+
+def resume_on_return(name: str) -> bool:
+    """Coming back to a screen we paused: carry on. If you paused it yourself, it stays paused."""
+    if name not in PAUSED_BY_US:
+        return False
+    PAUSED_BY_US.discard(name)
+    time.sleep(0.3)  # let the window come to the front first
+    return media(name, "Play")
 
 
 # ---------------------------------------------------------------- HDMI sound (Linux)
@@ -1045,6 +1188,7 @@ def focus(name: str):
     leaving = front_screen(wins)
     if CFG.get("pause_movie_on_switch") and name != "movies" and leaving == "movies":
         VLC_.call("pl_forcepause")
+    paused = pause_on_leave(leaving, name, wins)
     w = find_window(name, wins)
     if not w and screen.get("launch"):
         log.info("Starting %s: %s", name, launch_args(screen))
@@ -1052,7 +1196,7 @@ def focus(name: str):
             spawn(launch_args(screen))
         except OSError as e:
             raise HTTPException(500, f"Couldn't start {screen.get('label', name)}: {e}")
-        for _ in range(40):
+        for _ in range(60):  # a first start from Gus's slow disk can take a while
             time.sleep(0.25)
             w = find_window(name)
             if w:
@@ -1063,7 +1207,24 @@ def focus(name: str):
     apply_mutes(name)
     if name == "movies":
         VLC_.call("pl_forceresume")
-    return {"ok": ok, **status()}
+    resumed = resume_on_return(name)
+    label = lambda n: (CFG["screens"].get(n) or {}).get("label", n)
+    return {"ok": ok, "paused": label(paused) if paused else None, "resumed": label(name) if resumed else None,
+            **status()}
+
+
+@app.post("/media/pause", dependencies=[Depends(auth)])
+def media_pause():
+    """🙈 Pause everything: stop the browser screens too (YouTube TV). Not picked back up on the next switch."""
+    wins = [] if IS_WIN else WIN.windows()
+    done = []
+    for name in CFG["screens"]:
+        if name == "movies" or IS_WIN:
+            continue
+        if playback(name, wins) == "Playing" and media(name, "Pause", wins):
+            done.append(name)
+        PAUSED_BY_US.discard(name)
+    return {"paused": done}
 
 
 @app.get("/movies", dependencies=[Depends(auth)])

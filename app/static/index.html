@@ -2309,6 +2309,8 @@ function drawScreens() {
 }
 const SHUSH = ["YouTube paused. 🤫", "Shh, YouTube. Movie time. 🤫", "YouTube's been told to hush. 🤐"];
 const pick = a => a[Math.floor(Math.random() * a.length)];
+const YTTV_WAIT = ["📺 YouTube TV paused. It'll wait for you.", "📺 Live TV on hold. The DVR's got it.", "📺 Paused the TV. Nobody spoil anything."];
+const YTTV_BACK = ["📺 Back to the show!", "📺 Unpaused. Where were we?", "📺 And we're back. Snacks ready?"];
 $("scrBtns").addEventListener("click", async ev => {
   const b = ev.target.closest("[data-scr]"); if (!b) return;
   b.classList.remove("zap"); void b.offsetWidth; b.classList.add("zap");
@@ -2316,7 +2318,9 @@ $("scrBtns").addEventListener("click", async ev => {
   try {
     const r = await api(`/api/mc/focus/${b.dataset.scr}`, {});
     MC = { ...MC, ...r, enabled: true, online: true };
-    if (r.paused_youtube) toast(pick(SHUSH));
+    if (r.resumed) toast(pick(YTTV_BACK));
+    else if (r.paused) toast(pick(YTTV_WAIT));
+    else if (r.paused_youtube) toast(pick(SHUSH));
     else if (!r.ok) toast(`${MC.os === "linux" ? "The window manager" : "Windows"} was stubborn about switching. Try once more?`);
   } catch (e) { toast(e.message); }
   $("scrBtns")._k = ""; drawScreens(); drawMvNow();

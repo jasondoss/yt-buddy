@@ -9,3 +9,4 @@ agent/agent.log
 agent/*.bak
 agent/venv/
 agent/chrome-tv/
+agent/chrome-yttv/
