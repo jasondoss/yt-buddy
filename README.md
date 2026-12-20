@@ -45,7 +45,7 @@ Then open `http://<container-ip>:8090` on your phone.
 1. On the media center's youtube.com/tv tab: Settings → **Link with TV code**
 2. Type the code into YT Buddy → Connect
 
-The pairing is saved and survives reboots. If the TV tab closes, YT Buddy keeps retrying and reconnects when it's back.
+The pairing is saved and survives reboots. If the TV tab closes or YouTube drops the session, YT Buddy reconnects by itself (quick retries, then every 30 seconds), retries right away when you open the app or press a button, and brags a little when it gets the TV back. The Reconnect button (⚙) still forces a fresh connection.
 
 ## Media center agent (Linux)
 On a Linux media center with an X11 desktop (Xfce, LXDE, MATE…; not Wayland), in a terminal or over SSH as the user
@@ -167,6 +167,7 @@ After editing `env`: `systemctl restart yt-buddy`. Logs: `journalctl -u yt-buddy
 | GET | /api/update | – (version + updater status) |
 | POST | /api/update/{check,update} | – |
 | POST | /api/reconnect, /api/unpair | – |
+| POST | /api/nudge | – (retry the TV connection now if it's down) |
 | GET / POST | /api/mc/config | `{"url": "http://192.168.x.x:8095", "key": "…"}` (the media center agent) |
 | GET | /api/mc/status | – (which screen is in front, what VLC is playing) |
 | POST | /api/mc/focus/{youtube,yttv,movies} | – (bring that screen to the front; pauses YouTube for the others) |

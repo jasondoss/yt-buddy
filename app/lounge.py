@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import random
 import logging
 import os
 import time
@@ -45,6 +46,15 @@ STATE_NAMES = {
     State.Advertisement: "ad",
     State.AdSkipped: "ad",
 }
+
+
+class _Api(YtLoungeApi):
+    """The Lounge client, plus a note of when the TV last sent us anything (so a silent, stuck long-poll shows up)."""
+    last_rx = 0.0
+
+    async def _process_events(self, events):
+        self.last_rx = time.time()
+        await super()._process_events(events)
 
 
 class _Listener(EventListener):
@@ -92,7 +102,7 @@ class _Listener(EventListener):
         self.mgr._set(volume=e.volume, muted=e.muted)
 
     async def disconnected(self, e: DisconnectedEvent) -> None:
-        self.mgr._set(connected=False, error=f"Screen disconnected ({e.reason or 'no reason given'})")
+        self.mgr._mark_lost(f"Screen disconnected ({e.reason or 'no reason given'})")
 
 
 class LoungeManager:
@@ -114,6 +124,9 @@ class LoungeManager:
         self.resolver = None  # set by main: async (url) -> channel id
         self.details = None  # set by main: async (video id) -> {published, published_text, views, channel_id}
         self._http: Optional[aiohttp.ClientSession] = None
+        self._wake = asyncio.Event()  # nudge(): cut a retry wait short
+        self._ever_connected = False  # so the first connect isn't celebrated as a "reconnect"
+        self._lost_at: Optional[float] = None
         self.status: dict[str, Any] = self._blank_status()
 
     @staticmethod
@@ -125,6 +138,7 @@ class LoungeManager:
             "volume": None, "muted": False, "updated_at": time.time(),
             "autoplay": None, "up_next": None, "queue": [],
             "published": None, "published_text": None, "views": None, "live": False,
+            "reconnecting": False, "reconnects": 0, "reconnected_at": None, "down_for": None,
         }
 
     def _set(self, **kw: Any) -> None:
@@ -135,7 +149,7 @@ class LoungeManager:
     async def start(self) -> None:
         self._http = aiohttp.ClientSession()
         self._ticker = asyncio.create_task(self._progress_loop())
-        self.api = YtLoungeApi(DEVICE_NAME, _Listener(self), logger=log)
+        self.api = _Api(DEVICE_NAME, _Listener(self), logger=log)
         await self.api.__aenter__()
         if AUTH_FILE.exists():
             try:
@@ -192,13 +206,81 @@ class LoungeManager:
         DATA_DIR.mkdir(parents=True, exist_ok=True)
         AUTH_FILE.write_text(json.dumps(self.api.store_auth_state()))
 
+    # ---------- staying connected ----------
+    # The TV page drops us now and then: YouTube expires the session, the page reloads, Chrome restarts, the network
+    # blips. The loop below reconnects by itself, and a watchdog catches the sneaky case where a command finds the
+    # session gone (or the long-poll goes silent) while the loop is still sitting in a long-poll that never ends.
+    RETRY_STEPS = (1, 2, 4, 8, 15, 30)  # seconds between tries; keeps trying every 30s after that
+    QUIET_LIMIT = 5 * 60  # no word at all from the TV for this long: start a fresh long-poll
+
+    def _mark_lost(self, error: Optional[str] = None) -> None:
+        if self._lost_at is None:
+            self._lost_at = time.time()
+        # (status.update, not _set: _set would nudge the progress bar's clock)
+        self.status.update(connected=False, reconnecting=self._ever_connected, error=error or self.status.get("error"))
+
+    def _mark_up(self, name: Optional[str]) -> None:
+        upd: dict[str, Any] = {"connected": True, "error": None, "screen_name": name, "reconnecting": False}
+        if self._ever_connected and self._lost_at is not None:  # back after a drop: worth a little cheer
+            down = max(0, round(time.time() - self._lost_at))
+            upd.update(reconnects=self.status.get("reconnects", 0) + 1, reconnected_at=time.time(), down_for=down)
+            log.info("Reconnected to the TV page after %ss", down)
+        self._ever_connected = True
+        self._lost_at = None
+        self.status.update(upd)
+
+    async def _nap(self, seconds: float) -> bool:
+        """Wait before the next try, unless nudge() says someone wants the TV right now (then True)."""
+        self._wake.clear()
+        try:
+            await asyncio.wait_for(self._wake.wait(), seconds + random.uniform(0, seconds * 0.2))
+            return True
+        except asyncio.TimeoutError:
+            return False
+
+    def _step(self, tries: int) -> float:
+        return self.RETRY_STEPS[min(tries, len(self.RETRY_STEPS) - 1)]
+
+    def nudge(self) -> None:
+        """Someone is using YT Buddy: if we're disconnected, try again now instead of after the backoff."""
+        if not self.api or not self.api.paired():
+            return
+        if self._task is None or self._task.done():
+            self._restart_loop()
+        else:
+            self._wake.set()
+
+    async def _listen(self, api: YtLoungeApi) -> None:
+        """Long-poll for events, but keep an eye on it: bail out if the session dies under us or it goes silent."""
+        api.last_rx = time.time()
+        sub = asyncio.create_task(api.subscribe())
+        try:
+            while True:
+                done, _ = await asyncio.wait({sub}, timeout=1)
+                if done:
+                    sub.result()  # re-raises whatever went wrong
+                    return
+                if not api.connected():
+                    log.info("TV session is gone (a command found it expired); reconnecting")
+                    self._mark_lost("The TV page dropped the connection")
+                    return
+                if time.time() - api.last_rx > self.QUIET_LIMIT:
+                    log.info("No word from the TV for %ss; starting a fresh long-poll", self.QUIET_LIMIT)
+                    return
+        finally:
+            if not sub.done():
+                sub.cancel()
+                await asyncio.wait({sub})
+            if not sub.cancelled():
+                sub.exception()  # (already handled above; this just keeps asyncio quiet)
+
     async def _run(self) -> None:
         """Connect, long-poll for events, and reconnect forever."""
         api = self.api
-        backoff = 2
+        tries = 0
         while True:
             if not api.paired():
-                self._set(connected=False)
+                self._set(connected=False, reconnecting=False)
                 return  # nothing to do until someone pairs
             try:
                 if not api.linked():
@@ -215,17 +297,27 @@ class LoungeManager:
                         name = api.screen_name
                     except Exception:
                         name = None
-                    self._set(connected=True, error=None, screen_name=name)
-                    backoff = 2
+                    self._mark_up(name)
                     await api.get_now_playing()
-                await api.subscribe()  # blocks until the long-poll ends
+                began = time.time()
+                await self._listen(api)
+                if api.connected() and not self.status.get("connected"):
+                    self.status.update(connected=True, reconnecting=False)
+                if time.time() - began < 5:  # the long-poll ended right away: don't hammer YouTube
+                    tries = 0 if await self._nap(self._step(tries)) else tries + 1
+                else:
+                    tries = 0
             except asyncio.CancelledError:
                 raise
             except Exception as e:  # network blip, tab closed, etc.
                 log.warning("Lounge loop error: %s", e)
-                self._set(connected=api.connected(), error=str(e) or e.__class__.__name__)
-                await asyncio.sleep(backoff)
-                backoff = min(backoff * 2, 30)
+                err = str(e) or e.__class__.__name__
+                if api.connected():
+                    self.status.update(error=err)
+                else:
+                    self._mark_lost(err)
+                # a nudge means someone's using it right now: start the quick retries over
+                tries = 0 if await self._nap(self._step(tries)) else tries + 1
 
     # ---------- pairing ----------
     async def pair(self, code: str) -> None:
@@ -243,6 +335,7 @@ class LoungeManager:
             raise ValueError("That code didn't work. Codes expire fast, so grab a fresh one.")
         self._save_auth()
         self.status = self._blank_status()
+        self._ever_connected, self._lost_at = False, None
         self._set(paired=True, screen_name=self.api._screen_name)
         self._restart_loop()
 
@@ -257,19 +350,44 @@ class LoungeManager:
         AUTH_FILE.unlink(missing_ok=True)
         # fresh api object = fresh device id
         await self.api.close()
-        self.api = YtLoungeApi(DEVICE_NAME, _Listener(self), logger=log)
+        self.api = _Api(DEVICE_NAME, _Listener(self), logger=log)
         await self.api.__aenter__()
         self.status = self._blank_status()
+        self._ever_connected, self._lost_at = False, None
 
     def reconnect(self) -> None:
+        """The Reconnect button: drop the current session and connect fresh."""
+        if self.api and self.api.paired():
+            self.api._connection_lost()
+            self._mark_lost(self.status.get("error"))
         self._restart_loop()
 
     # ---------- commands ----------
-    def _require(self) -> YtLoungeApi:
-        if not self.api or not self.api.connected():
-            raise ConnectionError("Not connected to the TV page")
+    async def _ready(self, wait: float = 8.0) -> YtLoungeApi:
+        """The connected Lounge client. If the TV dropped us, reconnect right now and wait a moment for it."""
         self.last_cmd = time.time()  # someone is actually using YT Buddy
-        return self.api
+        if self.api and self.api.connected():
+            return self.api
+        if not self.api or not self.api.paired():
+            raise ConnectionError("Not paired with a TV yet")
+        self.nudge()
+        end = time.time() + wait
+        while time.time() < end:
+            await asyncio.sleep(0.25)
+            if self.api.connected():
+                return self.api
+        raise ConnectionError("Not connected to the TV page (still trying to reconnect, try again in a moment)")
+
+    async def _send(self, fn) -> bool:
+        """Run one command; if it hits an expired session, reconnect and try it once more."""
+        api = await self._ready()
+        ok = await fn(api)
+        if ok is False and not api.connected():
+            log.info("Command hit an expired TV session; reconnecting and retrying")
+            self._mark_lost("The TV page dropped the connection")
+            api = await self._ready()
+            ok = await fn(api)
+        return ok
 
     # ---------- "Are you still watching?" ----------
     # YouTube pauses after a long stretch with no button presses, which is exactly what background music
@@ -332,42 +450,42 @@ class LoungeManager:
             self._rescuing = False
 
     async def command(self, name: str) -> None:
-        api = self._require()
         fn = {
-            "play": api.play, "pause": api.pause, "next": api.next,
-            "previous": api.previous, "skip_ad": api.skip_ad,
+            "play": lambda a: a.play(), "pause": lambda a: a.pause(), "next": lambda a: a.next(),
+            "previous": lambda a: a.previous(), "skip_ad": lambda a: a.skip_ad(),
         }.get(name)
         if not fn:
             raise ValueError(f"Unknown command {name}")
-        await fn()
+        await self._send(fn)
 
     async def toggle(self) -> None:
         await self.command("pause" if self.status.get("state") == "playing" else "play")
 
     async def seek(self, seconds: float) -> None:
-        await self._require().seek_to(max(0.0, seconds))
+        await self._send(lambda a: a.seek_to(max(0.0, seconds)))
         self._set(current_time=max(0.0, seconds))
 
     async def volume(self, level: int) -> None:
         level = max(0, min(100, int(level)))
-        await self._require().set_volume(level)
+        await self._send(lambda a: a.set_volume(level))
         self._set(volume=level)
 
     async def play_video(self, video_id: str) -> None:
         """Play now, starting a fresh queue (so old queued videos don't come back afterwards)."""
-        api = self._require()
         try:
             # a new one-video playlist replaces whatever list the TV had
-            await api._command("setPlaylist", {"videoId": video_id, "videoIds": video_id,
-                                               "currentIndex": 0, "currentTime": 0, "listId": ""})
+            await self._send(lambda a: a._command("setPlaylist", {"videoId": video_id, "videoIds": video_id,
+                                                                  "currentIndex": 0, "currentTime": 0, "listId": ""}))
+        except ConnectionError:
+            raise
         except Exception:
             log.warning("Fresh-playlist play failed; falling back to plain play", exc_info=True)
-            await api.play_video(video_id)
+            await self._send(lambda a: a.play_video(video_id))
         self._set(queue=[])
 
     async def queue_video(self, video_id: str) -> None:
         # addVideo appends to the screen's queue (same as "Add to queue" on the phone)
-        await self._require()._command("addVideo", {"videoId": video_id})
+        await self._send(lambda a: a._command("addVideo", {"videoId": video_id}))
         self._set(queue=self.status["queue"] + [video_id])
         asyncio.create_task(self._lookup_meta(video_id))
 
@@ -385,14 +503,15 @@ class LoungeManager:
         if ids == current:
             return
         async with self._qlock:
-            api = self._require()
+            await self._ready()
             await self._clear_keep_current()
+            api = await self._ready()
             for vid in ids:
                 await api._command("addVideo", {"videoId": vid})
             self._set(queue=list(ids))
 
     async def _clear_keep_current(self) -> None:
-        api = self._require()
+        api = await self._ready()
         vid, t = self.status.get("video_id"), self.status.get("current_time") or 0
         playing = self.status.get("state") == "playing"
         if self.status.get("state") == "playing":
@@ -410,11 +529,11 @@ class LoungeManager:
                 await api.pause()
 
     async def set_autoplay(self, on: bool) -> None:
-        await self._require().set_auto_play_mode(on)
+        await self._send(lambda a: a.set_auto_play_mode(on))
         self._set(autoplay=on)
 
     async def dpad(self, key: str) -> None:
-        await self._require().send_dpad_command(DpadCommand(key.upper()))
+        await self._send(lambda a: a.send_dpad_command(DpadCommand(key.upper())))
 
     # ---------- metadata & history ----------
     def remember(self, vid: str, **info: Any) -> None:

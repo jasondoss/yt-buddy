@@ -123,6 +123,13 @@ async def reconnect():
     return mgr.status
 
 
+@app.post("/api/nudge")
+async def nudge():
+    """The app is open and in use: if the TV link is down, try again now rather than waiting out the backoff."""
+    mgr.nudge()
+    return {"ok": True}
+
+
 @app.post("/api/cmd/{name}")
 async def cmd(name: str):
     if name == "toggle":

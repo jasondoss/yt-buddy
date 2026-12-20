@@ -24,6 +24,9 @@
     border: 1px solid var(--line); color: var(--dim); display: flex; gap: 6px; align-items: center; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); }
   .pill.on .dot { background: var(--ok); } .pill.wait .dot { background: var(--warn); }
+  .pill.retry .dot { animation: livedot 1s ease-in-out infinite; }
+  .pill.yay { animation: yay .9s cubic-bezier(.3,1.6,.5,1) 2; border-color: var(--ok); }
+  @keyframes yay { 0%, 100% { transform: none; } 30% { transform: scale(1.18) rotate(-4deg); } 60% { transform: scale(.95) rotate(3deg); } }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-bottom: 14px; }
   .card h2 { font-size: 14px; margin: 0 0 10px; color: var(--dim); font-weight: 600; text-transform: uppercase; letter-spacing: .6px; }
   ol { margin: 0 0 14px; padding-left: 20px; color: var(--dim); } ol b { color: var(--text); }
@@ -891,18 +894,21 @@ function curTime() {  // interpolate between status polls so the bar moves smoot
   return Math.min(t, S.duration || t);
 }
 
+let lastReconnect = null, yayUntil = 0, lastNudge = 0, quietBragUntil = 0;  // see noteReconnect()
 function render() {
   if (!S) return;
   $("pairView").classList.toggle("hidden", S.paired);
   $("remoteView").classList.toggle("hidden", !S.paired);
 
   const pill = $("pill");
-  pill.className = "pill " + (S.connected ? "on" : S.paired ? "wait" : "");
-  $("pillText").textContent = S.connected ? (S.screen_name || "Connected") : S.paired ? "Connecting…" : "Not paired";
+  pill.className = "pill " + (S.connected ? "on" : S.paired ? "wait" : "") + (!S.connected && S.reconnecting ? " retry" : "")
+    + (Date.now() < yayUntil ? " yay" : "");
+  $("pillText").textContent = S.connected ? (Date.now() < yayUntil ? "🔌 Back!" : (S.screen_name || "Connected"))
+    : S.reconnecting ? "Reconnecting…" : S.paired ? "Connecting…" : "Not paired";
   pill.title = S.error || "";
   $("gear").classList.toggle("hidden", !S.paired);
   if ($("connInfo")) $("connInfo").textContent = S.connected ? `Connected to ${S.screen_name || "the TV"}.`
-    : S.paired ? `Paired, trying to connect…${S.error ? " (" + S.error + ")" : ""}` : "Not paired.";
+    : S.paired ? `${S.reconnecting ? "The TV dropped me, reconnecting by myself" : "Paired, trying to connect"}…${S.error ? " (" + S.error + ")" : ""}` : "Not paired.";
 
   const has = !!S.video_id;
   $("idle").classList.toggle("hidden", has);
@@ -941,6 +947,7 @@ function render() {
   drawUpNext();
   syncIcon();
   noteRescue();
+  noteReconnect();
   markPlaying(S && markedState !== S.state && (markedState = S.state, true));
   $("playIcon").innerHTML = $("miniIcon").innerHTML = S.state === "playing" ? PAUSE : PLAY;
   const showMini = S.paired && has && tab !== "player" && !wide.matches;
@@ -954,7 +961,7 @@ function render() {
     $("miniProg").style.width = S.duration ? `${Math.min(100, curTime() / S.duration * 100)}%` : "0";
   }
   if (S.volume != null && Date.now() - volTouched > 1500) { $("vol").value = S.volume; $("volNum").textContent = S.volume; }
-  document.querySelectorAll("#tab-player button:not(.mc):not(.scr-btn), #mini button, .res .acts button:not(.x), #chPlayAll, #chQueueAll").forEach(b => b.disabled = !S.connected);
+  document.querySelectorAll("#tab-player button:not(.mc):not(.scr-btn), #mini button, .res .acts button:not(.x), #chPlayAll, #chQueueAll").forEach(b => b.disabled = !(S.connected || S.reconnecting));  // while reconnecting, a press reconnects and sends
 }
 
 async function poll() {
@@ -2160,6 +2167,27 @@ $("keepTgl").onchange = async () => {
 };
 // the server answered the prompt: say so
 var lastRescue = null;
+// 🔌 The TV dropped us and YT Buddy got it back without anyone pressing Reconnect: brag a little.
+function noteReconnect() {
+  if (S?.paired && !S.connected && document.visibilityState === "visible" && Date.now() - lastNudge > 15000) {
+    lastNudge = Date.now(); api("/api/nudge", {}).catch(() => {});  // someone's looking: retry now, not after the backoff
+  }
+  const at = S?.reconnected_at;
+  if (!at || at === lastReconnect) return;
+  const first = lastReconnect === null;
+  lastReconnect = at;
+  if (first && Date.now() / 1000 - at > 30) return;  // old news from before this page opened
+  yayUntil = Date.now() + 2500;
+  if (Date.now() < quietBragUntil) return;  // they pressed Reconnect themselves: the pill wiggle is enough
+  const d = S.down_for || 0, gone = d >= 60 ? `${Math.round(d / 60)} min` : `${d}s`;
+  const lines = [`🔌 The TV wandered off for ${gone}. Dragged it back by the cable.`,
+    "🐕 Fetched the TV connection back. Good boy points, please.",
+    "🦸 Reconnected all by myself. No buttons were harmed.",
+    `🧲 TV slipped away for ${gone}. Magnet engaged, it's back.`,
+    "🔁 YouTube hung up on me. I called back."];
+  toast(lines[Math.floor(Math.random() * lines.length)]);
+}
+
 function noteRescue() {
   const at = S?.still_watching_at;
   if (!at || at === lastRescue) return;
@@ -2614,7 +2642,7 @@ applyLayout();
 if (wide.matches) loadFeed();
 
 // footer
-$("reconnectBtn").onclick = async () => { await api("/api/reconnect", {}); toast("Reconnecting…"); };
+$("reconnectBtn").onclick = async () => { quietBragUntil = Date.now() + 15000; await api("/api/reconnect", {}); toast("Reconnecting…"); };
 $("unpairBtn").onclick = async () => {
   if (!confirm("Forget this TV? You'll need a new code to reconnect.")) return;
   S = await api("/api/unpair", {}); render();

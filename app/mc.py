@@ -139,6 +139,8 @@ async def focus(name: str):
     paused = await pause_youtube() if name != "youtube" else False
     res = await agent("POST", f"/focus/{name}", timeout=20)
     res["paused_youtube"] = paused
+    if name == "youtube":
+        mgr.nudge()  # the YouTube window may have just (re)opened: hook back up to it now, not after the backoff
     return res
 
 
