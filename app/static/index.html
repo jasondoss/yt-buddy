@@ -464,6 +464,7 @@
   .mv .nm { font-size: 12.5px; font-weight: 600; margin-top: 5px; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .mv .yr { font-size: 11px; color: var(--dim); }
   .mv.done .pst { filter: saturate(.35) brightness(.7); }
+  .mv .heavy, .poster-big .heavy { position: absolute; left: 5px; bottom: 8px; background: rgba(0,0,0,.75); font-size: 11px; padding: 1px 5px; border-radius: 4px; }
   .mv .seen { position: absolute; right: 5px; top: 5px; background: rgba(0,0,0,.8); color: #6ee7a8; font-size: 10px; font-weight: 800; padding: 2px 6px; border-radius: 4px; }
   .mv .now { position: absolute; left: 5px; top: 5px; background: #3d8bff; color: #fff; font-size: 10px; font-weight: 800; padding: 2px 6px; border-radius: 4px; display: inline-flex; gap: 4px; align-items: center; }
   .mv.playing .pst { box-shadow: 0 0 0 2px #3d8bff, 0 0 16px rgba(61,139,255,.5); }
@@ -2319,8 +2320,9 @@ function posterHTML(m, cls = "pst") {
   const prog = !m.done && m.len && m.pos > 30 ? `<div class="wbar"><i style="width:${Math.min(100, m.pos / m.len * 100)}%"></i></div>` : "";
   const now = m.id === mvPlayingId ? `<span class="now"><span class="eq"><i></i><i></i><i></i></span>ON</span>` : "";
   const seen = m.done ? `<span class="seen">✓ SEEN</span>` : "";
+  const heavy = m.hevc ? `<span class="heavy" title="x265: decoded in software, may stutter">🐢</span>` : "";
   const gen = m.art ? "" : `<div class="e">${mvEmoji(m.title)}</div><div class="gt">${esc(m.title)}</div>`;
-  return `<div class="${cls}${m.art ? "" : " gen"}" style="${mvPosterStyle(m)}">${gen}${now}${seen}${prog}</div>`;
+  return `<div class="${cls}${m.art ? "" : " gen"}" style="${mvPosterStyle(m)}">${gen}${now}${seen}${heavy}${prog}</div>`;
 }
 function mvTile(m) {
   return `<div class="mv${m.done ? " done" : ""}${m.id === mvPlayingId ? " playing" : ""}" data-mv="${esc(m.id)}">${posterHTML(m)}
@@ -2575,7 +2577,7 @@ async function browseFolder(path) {
   const crumbs = atTop ? "" : `<div class="fp-crumbs"><button data-fpgo="">🏠</button>›${r.crumbs.map((c, i) =>
     i === r.crumbs.length - 1 ? `<b>${esc(c.name)}</b>` : `<button data-fpgo="${esc(c.path)}">${esc(c.name)}</button>›`).join("")}</div>`;
   const n = r.videos || 0;
-  const peek = atTop ? `<p class="small muted" style="margin-top:0">Network drives live under /mnt, USB drives under /media. Tap your way to the movies, then pick it.</p>`
+  const peek = atTop ? `<p class="small muted" style="margin-top:0">Network drives live under /mnt, USB drives under /media or /run/media. Tap your way to the movies, then pick it.</p>`
     : `<div class="fp-peek${n ? " yes" : ""}">${n ? `🍿 ${n}${r.videos_more ? "+" : ""} video${n === 1 ? "" : "s"} in here${r.videos_more ? " (and I stopped counting)" : ""}`
       : `🦗 ${pick(FP_EMPTY)}${r.dirs.length ? " Try a folder below." : ""}`}${r.saved ? " · already on your shelves ✓" : ""}</div>`;
   const list = r.dirs.length ? r.dirs.map(d => `<button class="fp-dir${d.saved ? " saved" : ""}" data-fpgo="${esc(d.path)}"><span>${atTop ? (/media/.test(d.name) ? "💾" : "🛰️") : fpIcon(d.name)}</span>
@@ -2618,7 +2620,8 @@ function movieSheet(id) {
         <div class="author">${[m.year, `${gb} GB`].filter(Boolean).join(" · ")}</div>
         ${m.len ? `<div class="author">${fmt(m.len)} long</div>` : ""}
         ${m.done ? `<div class="author" style="color:#6ee7a8">✓ Seen it${m.plays > 1 ? ` (${m.plays} times)` : ""}</div>` : resume ? `<div class="author">Stopped at ${fmt(m.pos)}</div>` : ""}
-        ${m.folder ? `<div class="when" style="margin-top:6px">📁 ${esc(m.folder)}</div>` : ""}</div></div>
+        ${m.folder ? `<div class="when" style="margin-top:6px">📁 ${esc(m.folder)}</div>` : ""}
+        ${m.hevc ? `<div class="when" style="margin-top:6px">🐢 x265 file: the media center's graphics can't decode these, so the CPU does the work. It may stutter.</div>` : ""}</div></div>
     <div class="menu-list">
       <button id="mvGo" class="primary"><span class="i">▶</span>${resume ? `Resume from ${fmt(m.pos)}` : m.id === mvPlayingId ? "Playing now (start again)" : "Play it"}</button>
       ${resume ? `<button id="mvFromStart"><span class="i">↺</span>Start over</button>` : ""}

@@ -43,7 +43,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-VERSION = 12  # bump when this file changes, so YT Buddy offers to push the new one
+VERSION = 13  # bump when this file changes, so YT Buddy offers to push the new one
 
 HERE = Path(__file__).resolve().parent
 CONFIG_FILE = Path(os.environ.get("MC_AGENT_CONFIG", HERE / "config.json"))
@@ -93,7 +93,7 @@ if not IS_WIN:
     # YouTube TV can both be Chrome and still be told apart ("www.youtube.com__tv" vs "tv.youtube.com").
     DEFAULTS.update({
         "movie_folders": [],  # picked in YT Buddy (Movies -> 📁)
-        "browse_roots": ["/mnt", "/media"],  # network mounts and USB drives (Ubuntu mounts USB under /media/<you>)
+        "browse_roots": [],  # extra places for the 📁 picker; /mnt, /media and /run/media/<you> are always there
         "start_screens": ["youtube"],  # opened when the agent starts if they aren't already (keeps the TV tab alive)
         # youtube.com/tv sends desktop browsers off to youtube.com unless they look like a TV. The YouTube window gets
         # its own Chrome profile so only it wears this disguise (YouTube TV and everything else stay normal Chrome).
@@ -1010,6 +1010,10 @@ TAGS = re.compile(r"\b(2160p|1080p|720p|480p|4k|uhd|hdr\d*|dv|x26[45]|h\.?26[45]
                   r"extended|unrated|remastered|imax|yify|yts|rarbg)\b.*$", re.I)
 
 
+# x265/HEVC files: older graphics (Gus's HD 3000) can't decode these in hardware, so they may stutter. YT Buddy marks them.
+HEVC = re.compile(r"x\.?265|hevc|h\.?265", re.I)
+
+
 def nice_title(stem: str) -> tuple[str, Optional[int]]:
     """"The.Thing.1982.1080p.BluRay.x264" -> ("The Thing", 1982)."""
     s = re.sub(r"[._]+", " ", stem)
@@ -1076,6 +1080,7 @@ def scan(force: bool = False) -> list[dict]:
                 if not year and f.parent != rootp:
                     _, year = nice_title(f.parent.name)
                 movies.append({"id": f"{i}/{rel}", "title": title, "year": year, "size": stt.st_size,
+                               "hevc": bool(HEVC.search(fn)),
                                "added": stt.st_mtime, "art": bool(_art(f)), "folder": f.parent.name if f.parent != rootp else ""})
     movies.sort(key=lambda m: m["title"].lower())
     _cache.update(at=time.time(), movies=movies)
@@ -1101,13 +1106,23 @@ SKIP_DIRS = {"lost+found", "system volume information", "$recycle.bin", "@eadir"
 
 def browse_roots() -> list[str]:
     roots = [r for r in (CFG.get("browse_roots") or []) if r]
-    if not roots and IS_WIN:
-        roots = [f"{c}:\\" for c in "CDEFGHIJKLMNOPQRSTUVWXYZ" if os.path.isdir(f"{c}:\\")]
+    if IS_WIN:
+        if not roots:
+            roots = [f"{c}:\\" for c in "CDEFGHIJKLMNOPQRSTUVWXYZ" if os.path.isdir(f"{c}:\\")]
+        return roots
+    # Network drives go under /mnt. USB drives land under /media/<you> on Ubuntu, but under /run/media/<you> when
+    # udisks is set up that way (Gus does that), so both are always on the list.
+    user = os.environ.get("USER") or Path.home().name
+    for r in ("/mnt", "/media", f"/run/media/{user}"):
+        if r not in roots:
+            roots.append(r)
     return roots
 
 
 def _real(p: str) -> str:
-    return os.path.normcase(os.path.realpath(p))
+    """The path as written, tidied (".." folded away). Links aren't followed on purpose: a link you put inside /mnt or
+    /media (say /media/MyDrive -> /run/media/you/MyDrive) counts as being there, so the picker can walk into it."""
+    return os.path.normcase(os.path.abspath(p))
 
 
 def _under(path: str, root: str) -> bool:
@@ -1189,9 +1204,7 @@ def list_folder(path: Optional[str]) -> dict:
                 if e.name.startswith((".", "$")) or e.name.lower() in SKIP_DIRS:
                     continue
                 try:
-                    if e.is_dir():  # follows links, but only ones that stay inside the roots
-                        if e.is_symlink() and not inside_roots(e.path):
-                            continue
+                    if e.is_dir():  # follows links too (a link you made in /media to a drive mounted elsewhere)
                         dirs.append({"name": e.name, "path": e.path, "saved": e.path in saved})
                 except OSError:
                     continue
