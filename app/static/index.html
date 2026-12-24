@@ -512,6 +512,27 @@
   .slot.win { animation: winflash .5s 3; }
   @keyframes winflash { 50% { box-shadow: 0 0 24px #ffd257, inset 0 0 20px #ffd25788; } }
   body.wide #tab-movies { grid-column: 3; grid-row: 2; }
+  /* 📁 movie folder picker */
+  .fp-crumbs { display: flex; flex-wrap: wrap; gap: 2px 4px; align-items: center; font-size: 12.5px; color: var(--dim); margin-bottom: 8px; }
+  .fp-crumbs button { background: none; border: none; padding: 2px 4px; color: #9cc9ff; font-size: 12.5px; }
+  .fp-crumbs b { color: var(--text); padding: 2px 4px; }
+  .fp-peek { font-size: 13px; margin: 0 0 10px; padding: 8px 10px; border-radius: 8px; background: #1b1b20; border: 1px dashed var(--line); }
+  .fp-peek.yes { border-color: #ffd257; color: #ffe9a8; }
+  .fp-list { max-height: 46vh; overflow-y: auto; margin: 0 -4px 10px; padding: 0 4px; }
+  .fp-dir { display: flex; gap: 10px; align-items: center; width: 100%; text-align: left; margin-bottom: 5px; background: #222227;
+    padding: 11px 12px; font-size: 14.5px; }
+  .fp-dir .fn { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fp-dir .go { color: var(--dim); }
+  .fp-dir.saved { border-color: #3d8bff; }
+  .fp-dir:active { transform: translateX(4px); }
+  .fp-shelf { display: flex; gap: 10px; align-items: center; padding: 9px 0; border-top: 1px solid var(--line); font-size: 13.5px; }
+  .fp-shelf:first-child { border-top: none; }
+  .fp-shelf .fn { flex: 1; min-width: 0; word-break: break-all; }
+  .fp-shelf .x { padding: 6px 0; }
+  .fp-shelf.gone .fn { color: var(--warn); }
+  .fp-empty { text-align: center; padding: 18px 0 8px; color: var(--dim); font-size: 13px; }
+  .fp-empty .big { font-size: 34px; display: block; animation: tumble 2.4s ease-in-out infinite; }
+  @keyframes tumble { 0%, 100% { transform: translateX(-30px) rotate(-40deg); } 50% { transform: translateX(30px) rotate(40deg); } }
   .win-row { display: flex; gap: 10px; align-items: center; width: 100%; text-align: left; margin-bottom: 6px; background: #222227; padding: 10px 12px; font-size: 14px; }
   .win-row .wx { flex: 1; min-width: 0; } .win-row .wx div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .scr-map { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 13px; }
@@ -815,7 +836,8 @@
         </div>
       </div>
       <div class="card">
-        <div class="sec-h"><h2 id="mvCount">Movies</h2><button id="mvRefresh" class="mc" title="Look for new movies">↻</button></div>
+        <div class="sec-h"><h2 id="mvCount">Movies</h2><div><button id="mvFolders" class="mc" title="Pick where your movies live">📁</button> <button id="mvRefresh" class="mc" title="Look for new movies">↻</button></div></div>
+        <div id="mvGone" class="mc-off hidden"></div>
         <div id="mvGrid" class="mv-grid"></div>
         <div id="mvStatus" class="spin hidden"></div>
       </div>
@@ -2471,9 +2493,8 @@ async function loadMovies(refresh = false) {
   if (!movies.length || refresh) { $("mvStatus").classList.remove("hidden"); $("mvStatus").textContent = refresh ? "Rummaging through the shelves…" : "Loading movies…"; }
   try {
     const r = await api(`/api/mc/movies${refresh ? "?refresh=true" : ""}`);
-    movies = r.movies || []; mvPlayingId = r.playing || mvPlayingId;
-    $("mvStatus").classList.toggle("hidden", !!movies.length);
-    $("mvStatus").textContent = movies.length ? "" : `No movies found in ${(r.folders || []).join(", ")}. Change movie_folders in the agent's config.json.`;
+    movies = r.movies || []; mvPlayingId = r.playing || mvPlayingId; mvFolderInfo = r;
+    drawMvFolderNotes(r);
     drawMovies(); drawMvNow();
   } catch (e) { $("mvStatus").classList.remove("hidden"); $("mvStatus").textContent = e.message; }
 }
@@ -2493,6 +2514,99 @@ function drawMovies() {
 $("mvQ").addEventListener("input", drawMovies);
 document.querySelectorAll("[data-mvsort]").forEach(b => b.onclick = () => { mvSort = b.dataset.mvsort; try { localStorage.setItem("ytr-mvsort", mvSort); } catch {} drawMovies(); });
 $("mvRefresh").onclick = () => loadMovies(true);
+
+// ---------- 📁 pick where the movies live, right from here (agent v12+: browses /mnt and /media on Linux) ----------
+let mvFolderInfo = null;
+function drawMvFolderNotes(r) {
+  const folders = r.folders || [], missing = r.missing || [];
+  const gone = missing.length && missing.length < folders.length;  // some shelves are there, some aren't
+  $("mvGone").classList.toggle("hidden", !gone);
+  $("mvGone").textContent = gone ? `🔌 Can't see ${missing.join(", ")} right now. Unplugged or asleep?` : "";
+  $("mvStatus").classList.toggle("hidden", !!movies.length);
+  if (movies.length) return;
+  const why = !folders.length ? "No movie folder picked yet."
+    : missing.length === folders.length ? `🔌 Can't see ${folders.join(", ")}. Unplugged, or the network drive is asleep?`
+    : `No movies in ${folders.join(", ")} yet. Just popcorn crumbs. 🍿`;
+  $("mvStatus").innerHTML = `${esc(why)}<div class="mt"><button id="mvPickNow" class="primary">📁 Pick a movie folder</button></div>`;
+  $("mvPickNow").onclick = () => folderSheet();
+}
+const FP_ICONS = [[/movie|film|cinema|flick|dvd|blu.?ray/i, "🎬"], [/\btv\b|show|series|episode/i, "📺"], [/music|mp3|flac|album/i, "🎵"],
+  [/photo|picture|camera|dcim|image/i, "🖼️"], [/kid|cartoon|disney|pixar|anim/i, "🧸"], [/horror|scary|spooky/i, "👻"],
+  [/backup|archive|old/i, "🗄️"], [/usb|sd[a-z]\d?$|stick|thumb|drive/i, "💾"], [/nas|share|nfs|smb|truenas|server/i, "🛰️"],
+  [/torrent|download/i, "📥"]];
+const fpIcon = name => (FP_ICONS.find(([re]) => re.test(name)) || [0, "📁"])[1];
+const FP_EMPTY = ["Just dust bunnies in here.", "Tumbleweeds. No movies.", "Nothing playable. Not even a trailer.", "The projector sees nothing."];
+let fpBack = null;  // what "‹ My shelves" goes back to
+let fpLast = null;
+try { fpLast = localStorage.getItem("ytr-fp-last"); } catch {}
+
+function folderSheet() {
+  const folders = (mvFolderInfo && mvFolderInfo.folders) || [], missing = new Set((mvFolderInfo && mvFolderInfo.missing) || []);
+  if (!folders.length) { browseFolder(fpLast || null); return; }
+  openSheet(`<div class="sheet-title">📁 Your movie shelves</div>
+    <div>${folders.map((f, i) => `<div class="fp-shelf${missing.has(f) ? " gone" : ""}"><span>${missing.has(f) ? "🔌" : fpIcon(f)}</span>
+      <div class="fn">${esc(f)}${missing.has(f) ? `<div class="when">not there right now</div>` : ""}</div>
+      <button class="x" data-fprm="${i}" title="Take this shelf away">✕</button></div>`).join("")}</div>
+    <p class="small muted">Taking a shelf away only hides it here. The files stay put, and its progress comes back if you add it again.</p>
+    <div class="row"><button id="fpAdd" class="primary">➕ Add or change a folder</button></div>`);
+  $("fpAdd").onclick = () => browseFolder(fpLast || null);
+  $("sheetBox").querySelectorAll("[data-fprm]").forEach(b => b.onclick = async () => {
+    const f = folders[Number(b.dataset.fprm)];
+    if (!confirm(`Take ${f} off your shelves?`)) return;
+    await saveFolders(folders.filter(x => x !== f), `🧹 ${f.split(/[\\/]/).filter(Boolean).pop() || f} is off the shelf.`);
+    folderSheet();
+  });
+}
+
+async function browseFolder(path) {
+  openSheet(`<div class="sheet-title">📁 Where do the movies live?</div><div class="spin"><span class="spinner"></span> Peeking…</div>`);
+  let r;
+  try { r = await api(`/api/mc/folders${path ? `?path=${encodeURIComponent(path)}` : ""}`); }
+  catch (e) {
+    if (path) {  // that folder's gone (unplugged?) or off-limits: start from the top instead, with a word about it
+      try { localStorage.removeItem("ytr-fp-last"); } catch {} fpLast = null;
+      toast(e.message); return browseFolder(null);
+    }
+    openSheet(`<div class="sheet-title">📁 Where do the movies live?</div><p class="small neg">${esc(e.message)}</p>`); return;
+  }
+  if (r.path) { fpLast = r.path; try { localStorage.setItem("ytr-fp-last", r.path); } catch {} }
+  const folders = (mvFolderInfo && mvFolderInfo.folders) || [];
+  const atTop = !r.path;
+  const crumbs = atTop ? "" : `<div class="fp-crumbs"><button data-fpgo="">🏠</button>›${r.crumbs.map((c, i) =>
+    i === r.crumbs.length - 1 ? `<b>${esc(c.name)}</b>` : `<button data-fpgo="${esc(c.path)}">${esc(c.name)}</button>›`).join("")}</div>`;
+  const n = r.videos || 0;
+  const peek = atTop ? `<p class="small muted" style="margin-top:0">Network drives live under /mnt, USB drives under /media. Tap your way to the movies, then pick it.</p>`
+    : `<div class="fp-peek${n ? " yes" : ""}">${n ? `🍿 ${n}${r.videos_more ? "+" : ""} video${n === 1 ? "" : "s"} in here${r.videos_more ? " (and I stopped counting)" : ""}`
+      : `🦗 ${pick(FP_EMPTY)}${r.dirs.length ? " Try a folder below." : ""}`}${r.saved ? " · already on your shelves ✓" : ""}</div>`;
+  const list = r.dirs.length ? r.dirs.map(d => `<button class="fp-dir${d.saved ? " saved" : ""}" data-fpgo="${esc(d.path)}"><span>${atTop ? (/media/.test(d.name) ? "💾" : "🛰️") : fpIcon(d.name)}</span>
+      <span class="fn">${esc(d.name)}${d.saved ? " ✓" : ""}</span><span class="go">›</span></button>`).join("")
+    : `<div class="fp-empty"><span class="big">${atTop ? "🔌" : "🌵"}</span>${atTop ? `None of ${esc((r.roots || []).join(", ") || "the roots")} are there. Mount a drive and try again.` : "No folders below this one."}</div>`;
+  const canPick = !atTop && !r.saved;
+  const buttons = !canPick ? "" : folders.length
+    ? `<div class="row"><button id="fpOnly" class="primary">🍿 Use only this</button><button id="fpAddIt">➕ Add as another shelf</button></div>`
+    : `<div class="row"><button id="fpOnly" class="primary">🍿 Movies live here</button></div>`;
+  openSheet(`<div class="sheet-title">📁 Where do the movies live?</div>${crumbs}${peek}<div class="fp-list">${list}</div>${buttons}
+    ${folders.length ? `<div class="row"><button id="fpShelves">‹ My shelves</button></div>` : ""}`);
+  $("sheetBox").querySelectorAll("[data-fpgo]").forEach(b => b.onclick = () => browseFolder(b.dataset.fpgo || null));
+  if ($("fpShelves")) $("fpShelves").onclick = folderSheet;
+  const name = r.path ? (r.path.split(/[\\/]/).filter(Boolean).pop() || r.path) : "";
+  if ($("fpOnly")) $("fpOnly").onclick = () => saveFolders([r.path], null, name).then(ok => ok && closeSheet());
+  if ($("fpAddIt")) $("fpAddIt").onclick = () => saveFolders([...folders, r.path], null, name).then(ok => ok && closeSheet());
+}
+
+async function saveFolders(list, msg, name) {
+  const b = $("fpOnly"); if (b) { b.disabled = true; b.innerHTML = '<span class="spinner"></span> Stocking the shelves…'; }
+  try {
+    const r = await api("/api/mc/folders", { folders: list });
+    movies = r.movies || []; mvFolderInfo = r; mvPlayingId = r.playing || mvPlayingId;
+    drawMvFolderNotes(r); drawMovies(); drawMvNow();
+    const n = movies.length;
+    toast(msg || (n ? `🍿 Shelf stocked! ${n} movie${n === 1 ? "" : "s"}${name ? ` from ${name}` : ""}.` : "Saved, but no movies turned up yet. 🦗"));
+    if (n && !msg) { const c = $("mvCount"); c.animate([{ transform: "scale(1.25)", color: "#ffd257" }, { transform: "none" }], 700); }
+    return true;
+  } catch (e) { toast(e.message); if (b) { b.disabled = false; b.textContent = "🍿 Try again"; } return false; }
+}
+$("mvFolders").onclick = folderSheet;
 document.addEventListener("click", ev => { const t = ev.target.closest("[data-mv]"); if (t) movieSheet(t.dataset.mv); });
 
 function movieSheet(id) {

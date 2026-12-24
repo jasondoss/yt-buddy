@@ -3,7 +3,7 @@
 # On that box, as your normal desktop user (not root; it asks for sudo once to install a few packages):
 #   curl -fsSL https://raw.githubusercontent.com/jasondoss/yt-buddy/main/agent/install.sh | bash
 # Safe to run again: it keeps your config.json (key, movie folders, screens) and progress.
-# Optional: YTB_MOVIES=/path/to/movies (skips the question), YTB_REPO, YTB_BRANCH.
+# Optional: YTB_MOVIES=/path/to/movies (or pick it later in YT Buddy: Movies -> 📁), YTB_REPO, YTB_BRANCH.
 set -euo pipefail
 REPO="${YTB_REPO:-jasondoss/yt-buddy}"
 BRANCH="${YTB_BRANCH:-main}"
@@ -73,15 +73,10 @@ say "Installing Python packages"
 # --- first-time settings
 cfg="$DIR/config.json"
 if [ ! -f "$cfg" ]; then
+  # Movie folders are picked in YT Buddy now (Movies -> 📁, browsing /mnt and /media). YTB_MOVIES still presets one.
   movies="${YTB_MOVIES:-}"
-  if [ -z "$movies" ]; then
-    printf 'Where are your movies? (you can add more folders later in config.json) [%s]: ' "$HOME/Movies"
-    read -r movies </dev/tty || true
-  fi
-  movies="${movies:-$HOME/Movies}"
   movies="${movies/#\~/$HOME}"
-  "$DIR/venv/bin/python" -c 'import json,sys; json.dump({"movie_folders": [sys.argv[1]]}, open(sys.argv[2], "w"), indent=2)' "$movies" "$cfg"
-  [ -d "$movies" ] || dim "    (Heads up: $movies doesn't exist yet. Movies will show up once it does.)"
+  "$DIR/venv/bin/python" -c 'import json,sys; json.dump({"movie_folders": [sys.argv[1]] if sys.argv[1] else []}, open(sys.argv[2], "w"), indent=2)' "$movies" "$cfg"
 fi
 key="$(cd "$DIR" && "$DIR/venv/bin/python" mc_agent.py --show-key 2>/dev/null | tail -1)"
 
@@ -133,5 +128,6 @@ ok "  All set! In YT Buddy: Settings (gear) -> Media center, then enter:"
 echo "    Address:  http://$ip:$PORT"
 echo "    Key:      $key"
 echo
-echo "  Settings: $cfg   (movie folders, which window is which screen)"
+echo "  Movies:   pick the folder in YT Buddy (Movies tab -> 📁). USB drives show up under /media, network drives under /mnt."
+echo "  Settings: $cfg   (which window is which screen)"
 echo "  Log:      $DIR/agent.log"

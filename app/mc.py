@@ -177,6 +177,35 @@ async def movies(refresh: bool = False):
     return await agent("GET", f"/movies?refresh={'true' if refresh else 'false'}", timeout=60)
 
 
+# 📁 picking the movie folders from the app (agent v12+)
+NEEDS_V12 = "Folder picking needs a newer agent: ⚙ → Media center → Update agent"
+
+
+@router.get("/folders")
+async def folders(path: Optional[str] = None):
+    from urllib.parse import quote
+    try:
+        return await agent("GET", "/folders" + (f"?path={quote(path)}" if path else ""), timeout=20)
+    except HTTPException as e:
+        if e.status_code == 404 and e.detail in ("Not Found", "Agent said 404"):
+            raise HTTPException(426, NEEDS_V12)
+        raise
+
+
+class FoldersBody(BaseModel):
+    folders: list[str]
+
+
+@router.post("/folders")
+async def set_folders(b: FoldersBody):
+    try:
+        return await agent("POST", "/movies/folders", b.model_dump(), timeout=90)
+    except HTTPException as e:
+        if e.status_code in (404, 405) and e.detail in ("Not Found", "Method Not Allowed", "Agent said 404"):
+            raise HTTPException(426, NEEDS_V12)
+        raise
+
+
 @router.get("/art")
 async def art(id: str):
     from urllib.parse import quote

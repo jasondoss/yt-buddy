@@ -2,7 +2,8 @@
 
 It answers a handful of HTTP endpoints on your LAN:
   - which screen is in front (YouTube, YouTube TV, a movie in VLC) and switching between them
-  - your movie folder(s), with posters, progress and "continue watching"
+  - your movie folder(s), with posters, progress and "continue watching"; pick them from YT Buddy (📁 browses
+    browse_roots, /mnt and /media on Linux)
   - VLC: play a movie fullscreen, pause, seek, volume, subtitles, audio track
 
 Every request needs the X-Agent-Key header from config.json (the installer makes one for you).
@@ -42,7 +43,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-VERSION = 11  # bump when this file changes, so YT Buddy offers to push the new one
+VERSION = 12  # bump when this file changes, so YT Buddy offers to push the new one
 
 HERE = Path(__file__).resolve().parent
 CONFIG_FILE = Path(os.environ.get("MC_AGENT_CONFIG", HERE / "config.json"))
@@ -74,6 +75,9 @@ DEFAULTS: dict[str, Any] = {
     "vlc_path": "",              # blank = look in the usual Program Files spots
     "vlc_http_port": 8096,       # VLC's own web interface, only on 127.0.0.1
     "pause_movie_on_switch": True,
+    "vlc_args": [],              # extra VLC options, e.g. ["--avcodec-hw=none"] if a movie plays green or stutters
+    # where YT Buddy's 📁 folder picker may look (it can't climb above these). [] on Windows = every drive letter.
+    "browse_roots": [],
     "mute_hidden": ["youtube", "yttv"],  # screens to mute (Windows volume mixer) whenever they're not in front
     "screens": {
         "youtube": {"label": "YouTube", "icon": "▶️", "exe": "chrome.exe", "title": "",
@@ -88,7 +92,8 @@ if not IS_WIN:
     # On Linux a window's "exe" is its X11 class name. Chrome gives each --app=URL window its own one, so YouTube and
     # YouTube TV can both be Chrome and still be told apart ("www.youtube.com__tv" vs "tv.youtube.com").
     DEFAULTS.update({
-        "movie_folders": [str(Path.home() / "Movies")],
+        "movie_folders": [],  # picked in YT Buddy (Movies -> 📁)
+        "browse_roots": ["/mnt", "/media"],  # network mounts and USB drives (Ubuntu mounts USB under /media/<you>)
         "start_screens": ["youtube"],  # opened when the agent starts if they aren't already (keeps the TV tab alive)
         # youtube.com/tv sends desktop browsers off to youtube.com unless they look like a TV. The YouTube window gets
         # its own Chrome profile so only it wears this disguise (YouTube TV and everything else stay normal Chrome).
@@ -591,7 +596,7 @@ class VLC:
                 time.sleep(0.8)
             args = [vlc_exe(), "--extraintf=http", "--http-host=127.0.0.1", f"--http-port={CFG['vlc_http_port']}",
                     f"--http-password={CFG['vlc_http_password']}", "--fullscreen", "--no-qt-privacy-ask",
-                    "--qt-continue=0", "--no-video-title-show", str(path)]
+                    "--qt-continue=0", "--no-video-title-show", *(CFG.get("vlc_args") or []), str(path)]
             spawn(args)
         # wait for it to start, then: fullscreen, jump to where we left off
         for _ in range(40):
@@ -1049,7 +1054,7 @@ def scan(force: bool = False) -> list[dict]:
             continue
         for dirpath, dirs, files in os.walk(rootp):
             dirs[:] = [d for d in dirs if not d.startswith((".", "$")) and d.lower() not in
-                       ("sample", "samples", "extras", "featurettes", "system volume information", "windows",
+                       ("sample", "samples", "extras", "featurettes", "system volume information", "windows", "lost+found",
                         "program files", "program files (x86)", "programdata", "appdata")]
             for fn in files:
                 f = Path(dirpath) / fn
@@ -1088,6 +1093,171 @@ def resolve(mid: str) -> Path:
     if root not in p.parents or not p.is_file():
         raise HTTPException(404, "No such movie")
     return p
+
+
+# ---------------------------------------------------------------- 📁 folder picker (YT Buddy browses, you pick)
+SKIP_DIRS = {"lost+found", "system volume information", "$recycle.bin", "@eadir", "#recycle", "proc", "sys"}
+
+
+def browse_roots() -> list[str]:
+    roots = [r for r in (CFG.get("browse_roots") or []) if r]
+    if not roots and IS_WIN:
+        roots = [f"{c}:\\" for c in "CDEFGHIJKLMNOPQRSTUVWXYZ" if os.path.isdir(f"{c}:\\")]
+    return roots
+
+
+def _real(p: str) -> str:
+    return os.path.normcase(os.path.realpath(p))
+
+
+def _under(path: str, root: str) -> bool:
+    rp, rr = _real(path), _real(root)
+    return rp == rr or rp.startswith(rr.rstrip(os.sep) + os.sep)
+
+
+def inside_roots(path: str, extra: Optional[list[str]] = None) -> bool:
+    """True if path (after following links) is one of the roots or under one. extra = also allowed (saved folders)."""
+    return any(_under(path, root) for root in browse_roots() + (extra or []))
+
+
+def root_of(path: str) -> Optional[str]:
+    """The (deepest) browse root this path sits under, for breadcrumbs and the Up button."""
+    return max((r for r in browse_roots() if _under(path, r)), key=len, default=None)
+
+
+def _timed(fn, seconds: float, what: str):
+    """Run fn in a side thread: a network mount that's gone away can make listing a folder hang for minutes."""
+    box: dict[str, Any] = {}
+
+    def run():
+        try:
+            box["v"] = fn()
+        except BaseException as e:  # noqa: BLE001 - handed back to the caller
+            box["e"] = e
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(seconds)
+    if t.is_alive():
+        raise HTTPException(504, f"{what} isn't answering (network drive asleep or unplugged?)")
+    if "e" in box:
+        raise box["e"]
+    return box["v"]
+
+
+def _count_videos(top: str, max_entries: int = 4000, max_depth: int = 3, seconds: float = 2.5) -> tuple[int, bool]:
+    """Roughly how many movies are in here (a few folders deep). Gives up early on huge trees: (count, gave_up)."""
+    n, seen, until = 0, 0, time.time() + seconds
+    stack = [(top, 0)]
+    while stack:
+        d, depth = stack.pop()
+        try:
+            with os.scandir(d) as it:
+                for e in it:
+                    seen += 1
+                    if seen > max_entries or time.time() > until:
+                        return n, True
+                    try:
+                        if e.is_dir(follow_symlinks=False):
+                            if depth < max_depth and not e.name.startswith((".", "$")) and e.name.lower() not in SKIP_DIRS:
+                                stack.append((e.path, depth + 1))
+                        elif os.path.splitext(e.name)[1].lower() in VIDEO_EXT and "sample" not in e.name.lower():
+                            n += 1
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return n, False
+
+
+def list_folder(path: Optional[str]) -> dict:
+    roots = browse_roots()
+    saved = CFG.get("movie_folders") or []
+    if not path:  # the top: the roots themselves
+        dirs = [{"name": r, "path": r, "saved": r in saved} for r in roots if os.path.isdir(r)]
+        return {"path": None, "parent": None, "dirs": dirs, "videos": None, "roots": roots, "saved": False,
+                "crumbs": []}
+    path = os.path.normpath(path)
+    if not inside_roots(path):
+        raise HTTPException(403, "That's outside the folders YT Buddy may look in (browse_roots in config.json)")
+    if not os.path.isdir(path):
+        raise HTTPException(404, "That folder's gone. Unplugged, maybe?")
+
+    def work():
+        dirs = []
+        with os.scandir(path) as it:
+            for e in it:
+                if e.name.startswith((".", "$")) or e.name.lower() in SKIP_DIRS:
+                    continue
+                try:
+                    if e.is_dir():  # follows links, but only ones that stay inside the roots
+                        if e.is_symlink() and not inside_roots(e.path):
+                            continue
+                        dirs.append({"name": e.name, "path": e.path, "saved": e.path in saved})
+                except OSError:
+                    continue
+        dirs.sort(key=lambda d: d["name"].lower())
+        count, more = _count_videos(path)
+        return dirs[:500], count, more
+    try:
+        dirs, count, more = _timed(work, 8, os.path.basename(path) or path)
+    except PermissionError:
+        raise HTTPException(403, "Not allowed to look in there (permissions)")
+    except OSError as e:
+        raise HTTPException(500, f"Couldn't open that folder: {e.strerror or e}")
+    # breadcrumbs from the root we're under down to here
+    root = root_of(path)
+    crumbs, parent = [], None
+    if root:
+        cur = path
+        while True:
+            crumbs.insert(0, {"name": os.path.basename(cur.rstrip(os.sep)) or cur, "path": cur})
+            up = os.path.dirname(cur)
+            if _real(cur) == _real(root) or up == cur or not _under(up, root):
+                break
+            cur = up
+        if crumbs:
+            crumbs[0]["name"] = root
+        parent = os.path.dirname(path) if _real(path) != _real(root) else None
+    return {"path": path, "parent": parent, "dirs": dirs, "videos": count, "videos_more": more, "roots": roots,
+            "saved": path in saved, "crumbs": crumbs}
+
+
+def set_movie_folders(folders: list[str]) -> list[str]:
+    """Save new movie folders. Progress follows its folder: a folder you remove keeps its progress tucked away
+    ("@<folder>|<file>") and gets it back if you pick that folder again."""
+    old = list(CFG.get("movie_folders") or [])
+    new: list[str] = []
+    for f in folders:
+        f = os.path.normpath(f.strip()) if f and f.strip() else ""
+        if not f or f in new:
+            continue
+        if not inside_roots(f, extra=old):
+            raise HTTPException(403, f"{f} is outside the folders YT Buddy may look in")
+        if not os.path.isdir(f) and f not in old:
+            raise HTTPException(404, f"{f} isn't there")
+        new.append(f)
+    if len(new) > 12:
+        raise HTTPException(400, "That's a lot of shelves. Twelve at most.")
+    with _lock:
+        def rekey(key: str) -> str:
+            if key.startswith("@"):
+                folder, _, rel = key[1:].partition("|")
+                return f"{new.index(folder)}/{rel}" if folder in new else key
+            i, _, rel = key.partition("/")
+            try:
+                folder = old[int(i)]
+            except (ValueError, IndexError):
+                return key
+            return f"{new.index(folder)}/{rel}" if folder in new else f"@{folder}|{rel}"
+        WATCHED.data = {rekey(k): v for k, v in WATCHED.data.items()}
+        WATCHED.save()
+        if VLC_.current:
+            VLC_.current = rekey(VLC_.current)
+        CFG["movie_folders"] = new
+        save_config(CFG)
+    log.info("Movie folders now: %s", new)
+    _cache["at"] = 0.0
+    return new
 
 
 def _start_screens() -> None:
@@ -1234,7 +1404,25 @@ def movies(refresh: bool = False):
         w = WATCHED.data.get(m["id"]) or {}
         out.append({**m, "pos": w.get("pos", 0), "len": w.get("len", 0), "done": w.get("done", False),
                     "last": w.get("last", 0), "plays": w.get("plays", 0)})
-    return {"movies": out, "folders": CFG["movie_folders"], "playing": VLC_.current}
+    folders = CFG["movie_folders"]
+    return {"movies": out, "folders": folders, "missing": [f for f in folders if not os.path.isdir(f)],
+            "roots": browse_roots(), "playing": VLC_.current}
+
+
+@app.get("/folders", dependencies=[Depends(auth)])
+def folders(path: Optional[str] = None):
+    """📁 One folder's subfolders (or the browse roots), for picking where the movies live."""
+    return list_folder(path)
+
+
+class FoldersBody(BaseModel):
+    folders: list[str]
+
+
+@app.post("/movies/folders", dependencies=[Depends(auth)])
+def save_folders(b: FoldersBody):
+    set_movie_folders(b.folders)
+    return movies(refresh=True)
 
 
 @app.get("/movies/art", dependencies=[Depends(auth)])
@@ -1257,12 +1445,17 @@ def play(b: PlayBody):
     if b.surprise or not mid:
         pool = [m for m in scan() if not (WATCHED.data.get(m["id"]) or {}).get("done")] or scan()
         if not pool:
-            raise HTTPException(404, "No movies found. Check movie_folders in config.json")
+            raise HTTPException(404, "No movies found. Pick a folder in YT Buddy: Movies → 📁")
         mid = random.choice(pool)["id"]
     path = resolve(mid)
     w = WATCHED.data.get(mid) or {}
     start = None if b.from_start or w.get("done") else w.get("pos")
     WATCHED.started(mid)
+    try:  # a movie is a switch too: pause YouTube TV (and anything else in pause_on_leave) on the way
+        wins = WIN.windows()
+        pause_on_leave(front_screen(wins), "movies", wins)
+    except Exception:
+        log.exception("pausing on the way to a movie")
     apply_mutes("movies")
     VLC_.play(path, mid, start)
     return {"id": mid, "resumed_at": start, **status()}

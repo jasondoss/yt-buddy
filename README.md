@@ -90,7 +90,7 @@ Put those in YT Buddy: ⚙ → **Media center** → Connect. Then ⚙ → Media 
 window is YouTube, which is YouTube TV, and which is VLC (it guesses Chrome / Edge / VLC to start with).
 
 - Lives in `%LOCALAPPDATA%\YTBuddyAgent`: `config.json` (key, `movie_folders`, screens), `watched.json` (progress), `agent.log`
-- More than one movie folder: add it to `movie_folders` in `config.json`, then ↻ on the Movies tab
+- Movie folders: Movies tab → 📁, browse to the folder and pick it (more than one is fine). On Linux it looks under `/mnt` (network drives) and `/media` (USB drives); change `browse_roots` in `config.json` to look elsewhere. On Windows it can browse every drive.
 - Posters: drop `poster.jpg` (or `folder.jpg`) in a movie's folder, or `<movie name>.jpg` next to the file
 - VLC is started with its web interface on 127.0.0.1 only, so nothing new is exposed. If you open VLC by hand,
   the agent closes it before starting a movie so the sound doesn't double up
