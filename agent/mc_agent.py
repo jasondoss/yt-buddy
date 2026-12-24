@@ -43,7 +43,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-VERSION = 14  # bump when this file changes, so YT Buddy offers to push the new one
+VERSION = 15  # bump when this file changes, so YT Buddy offers to push the new one
 
 HERE = Path(__file__).resolve().parent
 CONFIG_FILE = Path(os.environ.get("MC_AGENT_CONFIG", HERE / "config.json"))
@@ -626,13 +626,46 @@ class VLC:
             return None
         self._via("mpris")
         name = urllib.parse.unquote(pr["url"].rsplit("/", 1)[-1]) if pr["url"] else None
+        path = urllib.parse.unquote(urllib.parse.urlparse(pr["url"]).path) if pr["url"].startswith("file://") else None
         return {"state": {"Playing": "playing", "Paused": "paused"}.get(pr["status"], "stopped"),
                 "time": int(pr["pos"]), "length": int(pr["len"]), "position": pr["pos"] / pr["len"] if pr["len"] else 0,
                 "volume": round(pr["vol"] * 100), "fullscreen": pr["fullscreen"], "file": name,
-                "title": pr["title"] or name, "key": self.current, "subtitles": [], "audio": [], "via": "mpris",
+                "title": pr["title"] or name, "key": self.current, "path": path, "subtitles": [], "audio": [], "via": "mpris",
                 "updated_at": time.time()}
 
     def status(self) -> Optional[dict]:
+        """VLC's state, plus which of our movies is playing. After the agent restarts (an update, say) we no longer
+        remember what we started, so we work it out from the file VLC has open."""
+        st = self._status_raw()
+        if st and not self.current and st.get("state") in ("playing", "paused"):
+            path = st.get("path") or (self._http_path() if st.get("via") == "http" else None)
+            key = key_for_path(path) if path else None
+            if key:
+                self.current = key
+                log.info("VLC is playing %s; picking that back up", key)
+        if st:
+            st["key"] = self.current
+        return st
+
+    def _http_path(self) -> Optional[str]:
+        """The file VLC is playing, from its web interface's playlist (status.json only gives the bare file name)."""
+        req = urllib.request.Request(f"http://127.0.0.1:{CFG['vlc_http_port']}/requests/playlist.json")
+        req.add_header("Authorization", "Basic " + b64encode(f":{CFG['vlc_http_password']}".encode()).decode())
+        try:
+            with urllib.request.urlopen(req, timeout=1.5) as r:
+                tree = json.loads(r.read().decode("utf-8", "replace"))
+        except Exception:
+            return None
+        stack = [tree]
+        while stack:
+            n = stack.pop()
+            if isinstance(n, dict):
+                if n.get("current") == "current" and str(n.get("uri", "")).startswith("file://"):
+                    return urllib.parse.unquote(urllib.parse.urlparse(n["uri"]).path)
+                stack.extend(n.get("children") or [])
+        return None
+
+    def _status_raw(self) -> Optional[dict]:
         st = self.call()
         if st and st.get("mpris"):
             return self._mpris_status()
@@ -1102,7 +1135,8 @@ HEVC = re.compile(r"x\.?265|hevc|h\.?265", re.I)
 
 def nice_title(stem: str) -> tuple[str, Optional[int]]:
     """"The.Thing.1982.1080p.BluRay.x264" -> ("The Thing", 1982)."""
-    s = re.sub(r"[._]+", " ", stem)
+    s = re.sub(r"^\s*[\[(]?[A-Za-z0-9]+(?:rg\d*|265|264)[\])]?\s+-\s+", "", stem, flags=re.I)  # "GalaxyRG265 - " up front
+    s = re.sub(r"[._]+", " ", s)
     s = re.sub(r"\[[^\]]*\]", " ", s)
     year = None
     # the last year-looking number that isn't the very start of the title ("2001 A Space Odyssey 1968")
@@ -1171,6 +1205,25 @@ def scan(force: bool = False) -> list[dict]:
     movies.sort(key=lambda m: m["title"].lower())
     _cache.update(at=time.time(), movies=movies)
     return movies
+
+
+def key_for_path(path: str) -> Optional[str]:
+    """A file's movie id ("<folder #>/<relative path>"), if it's in one of the movie folders."""
+    try:
+        f = Path(path).resolve()
+    except (OSError, ValueError):
+        return None
+    for i, root in enumerate(CFG.get("movie_folders") or []):
+        try:
+            return f"{i}/{f.relative_to(Path(root).resolve()).as_posix()}"
+        except (ValueError, OSError):
+            continue
+    return None
+
+
+def clean_title(name: str) -> tuple[str, Optional[int]]:
+    """A file name as the shelf would show it: "GalaxyRG265 - Django.Unchained.2012.1080p.mkv" -> ("Django Unchained", 2012)."""
+    return nice_title(Path(name).stem if Path(name).suffix.lower() in VIDEO_EXT else name)
 
 
 def resolve(mid: str) -> Path:
@@ -1412,11 +1465,13 @@ def status():
     wins = WIN.windows()
     vlc = VLC_.status()
     movie = None
-    if vlc and VLC_.current:
-        m = next((m for m in _cache["movies"] if m["id"] == VLC_.current), None)
+    if vlc:
+        m = next((m for m in _cache["movies"] if m["id"] == VLC_.current), None) if VLC_.current else None
         movie = {**(m or {}), **vlc}
-        if m:
-            movie["title"] = m["title"]
+        if m:  # one of ours: the shelf's tidy title and year
+            movie["title"], movie["year"] = m["title"], m.get("year")
+        elif vlc.get("file") or vlc.get("title"):  # something else VLC has open: tidy its name the same way
+            movie["title"], movie["year"] = clean_title(vlc.get("file") or vlc["title"])
     return {"version": VERSION, "hostname": os.environ.get("COMPUTERNAME") or socket.gethostname(),
             "os": "windows" if IS_WIN else "linux", "front": front_screen(wins),
             "screens": screens_out(wins), "vlc": movie or vlc, "audio": audio_summary(), "time": time.time()}
