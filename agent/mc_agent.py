@@ -43,7 +43,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-VERSION = 13  # bump when this file changes, so YT Buddy offers to push the new one
+VERSION = 14  # bump when this file changes, so YT Buddy offers to push the new one
 
 HERE = Path(__file__).resolve().parent
 CONFIG_FILE = Path(os.environ.get("MC_AGENT_CONFIG", HERE / "config.json"))
@@ -528,10 +528,14 @@ def vlc_exe() -> str:
 
 
 class VLC:
-    """Talks to VLC's built-in web interface (we start VLC with it turned on, bound to 127.0.0.1)."""
+    """Talks to VLC's built-in web interface (we start VLC with it turned on, bound to 127.0.0.1).
+    Linux: if the web interface doesn't answer (some VLC builds, like the snap, don't bring it up), it falls back to
+    MPRIS, the desktop's media-player remote, which every VLC on Linux speaks. MPRIS can't pick subtitle/audio tracks."""
 
     def __init__(self):
         self.current: Optional[str] = None  # movie key ("<folder #>/<relative path>") we last started
+        self.via = "http"   # how we last reached VLC: http, mpris or none
+        self._said = ""     # last thing logged about how we reach VLC, so the log doesn't repeat itself
 
     def _url(self, query: dict | None = None) -> str:
         q = ("?" + urllib.parse.urlencode(query, quote_via=urllib.parse.quote)) if query else ""
@@ -544,12 +548,94 @@ class VLC:
         req.add_header("Authorization", f"Basic {tok}")
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
-                return json.loads(r.read().decode("utf-8", "replace"))
+                out = json.loads(r.read().decode("utf-8", "replace"))
+            self._via("http")
+            return out
         except Exception:
+            pass
+        if IS_WIN or FAKE:
             return None
+        return self._mpris_call(command, params)
+
+    def _via(self, how: str) -> None:
+        self.via = how
+        if how != self._said:
+            self._said = how
+            if how == "mpris":
+                log.warning("VLC's web interface isn't answering on port %s; using MPRIS instead (no subtitle/audio "
+                            "track picking). VLC: %s", CFG["vlc_http_port"], vlc_exe())
+            elif how == "http":
+                log.info("Talking to VLC through its web interface")
+
+    # ---- MPRIS fallback (Linux) ----
+    def _bus(self) -> str:
+        rc, out = _gdbus("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus.ListNames")
+        m = re.search(r"'(org\.mpris\.MediaPlayer2\.vlc(?:\.instance\d+)?)'", out) if rc == 0 else None
+        return m.group(1) if m else ""
+
+    def _mpris_props(self, bus: str) -> Optional[dict]:
+        rc, out = _gdbus(bus, "/org/mpris/MediaPlayer2", "org.freedesktop.DBus.Properties.GetAll", f"{MPRIS}.Player")
+        if rc != 0:
+            return None
+        num = lambda pat, d=0.0: float(m.group(1)) if (m := re.search(pat, out)) else d
+        txt = lambda pat: m.group(1) if (m := re.search(pat, out)) else ""
+        rc2, out2 = _gdbus(bus, "/org/mpris/MediaPlayer2", "org.freedesktop.DBus.Properties.Get", MPRIS, "Fullscreen")
+        return {"status": txt(r"'PlaybackStatus': <'(\w+)'>"), "pos": num(r"'Position': <int64 (-?\d+)>") / 1e6,
+                "len": num(r"'mpris:length': <int64 (\d+)>") / 1e6, "vol": num(r"'Volume': <([\d.]+)>"),
+                "url": txt(r"'xesam:url': <'([^']*)'>"), "title": txt(r"'xesam:title': <'([^']*)'>"),
+                "track": txt(r"'mpris:trackid': <objectpath '([^']+)'>"), "fullscreen": "true" in out2 if rc2 == 0 else False}
+
+    def _mpris_call(self, command: Optional[str], params: dict) -> Optional[dict]:
+        bus = self._bus()
+        if not bus:
+            self.via = "none"
+            return None
+        player, obj = f"{MPRIS}.Player", "/org/mpris/MediaPlayer2"
+        val = str(params.get("val", ""))
+        if command == "pl_pause":
+            _gdbus(bus, obj, f"{player}.PlayPause")
+        elif command == "pl_forcepause":
+            _gdbus(bus, obj, f"{player}.Pause")
+        elif command == "pl_forceresume":
+            _gdbus(bus, obj, f"{player}.Play")
+        elif command == "pl_stop":
+            _gdbus(bus, obj, f"{player}.Stop")
+        elif command == "in_play" and params.get("input"):
+            _gdbus(bus, obj, f"{player}.OpenUri", str(params["input"]))
+        elif command == "seek" and val:
+            if val[0] in "+-":  # relative, in seconds
+                _gdbus(bus, obj, f"{player}.Seek", f"int64 {int(float(val) * 1e6)}")
+            else:
+                pr = self._mpris_props(bus) or {}
+                if pr.get("track"):
+                    _gdbus(bus, obj, f"{player}.SetPosition", pr["track"], f"int64 {int(float(val) * 1e6)}")
+        elif command == "volume" and val:
+            _gdbus(bus, obj, "org.freedesktop.DBus.Properties.Set", player, "Volume", f"<{float(val) / 256:.3f}>")
+        elif command == "fullscreen":
+            pr = self._mpris_props(bus) or {}
+            _gdbus(bus, obj, "org.freedesktop.DBus.Properties.Set", MPRIS, "Fullscreen",
+                   "<false>" if pr.get("fullscreen") else "<true>")
+        # pl_empty (OpenUri replaces what's playing), subtitle_track, audio_track: nothing to do over MPRIS
+        self._via("mpris")
+        return {"mpris": True, "bus": bus}
+
+    def _mpris_status(self) -> Optional[dict]:
+        bus = self._bus()
+        pr = self._mpris_props(bus) if bus else None
+        if not pr:
+            return None
+        self._via("mpris")
+        name = urllib.parse.unquote(pr["url"].rsplit("/", 1)[-1]) if pr["url"] else None
+        return {"state": {"Playing": "playing", "Paused": "paused"}.get(pr["status"], "stopped"),
+                "time": int(pr["pos"]), "length": int(pr["len"]), "position": pr["pos"] / pr["len"] if pr["len"] else 0,
+                "volume": round(pr["vol"] * 100), "fullscreen": pr["fullscreen"], "file": name,
+                "title": pr["title"] or name, "key": self.current, "subtitles": [], "audio": [], "via": "mpris",
+                "updated_at": time.time()}
 
     def status(self) -> Optional[dict]:
         st = self.call()
+        if st and st.get("mpris"):
+            return self._mpris_status()
         if not st:
             return None
         info = (st.get("information") or {}).get("category") or {}
@@ -577,7 +663,7 @@ class VLC:
             "file": meta.get("filename"), "title": meta.get("title") or meta.get("filename"),
             "key": self.current,
             "subtitles": sorted(subs, key=lambda s: s["id"]), "audio": sorted(audio, key=lambda s: s["id"]),
-            "updated_at": time.time(),
+            "via": "http", "updated_at": time.time(),
         }
 
     def play(self, path: Path, key: str, start: Optional[float]) -> None:
