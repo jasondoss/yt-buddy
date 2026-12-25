@@ -20,6 +20,7 @@ and it's a lot nicer to browse with than the YouTube app.
 - **🎬 Media center** (optional, with the agent on a Windows or Linux media center): switch the big screen between YouTube, YouTube TV and
   movies with one tap, browse your movie folder (posters, resume, "continue watching", 🎲 surprise me) and run VLC
   from your phone: pause, seek, volume, subtitles, audio track. Starting a movie pauses YouTube for you
+- **😴 Sleep & ⏰ wake** (Linux media center): suspend it now or on a timer, and get it up again from your phone
 - **Beats "Are you still watching?"** so background music doesn't stop (⚙ → Background play)
 - **Updates itself** from GitHub: ⚙ → Updates (it also checks once a day and shows **↑ Update** when there's something new)
 
@@ -78,6 +79,26 @@ prints an **address** and **key** for ⚙ → **Media center** → Connect.
   `pactl set-card-profile <card> output:hdmi-stereo` and `pactl set-default-sink <that HDMI output>`. The button turns
   orange when the TV isn't getting sound. Card, profile and output are in `hdmi_audio` in `config.json` (blank = find
   them). Every change of output is logged in `agent.log` as `Sound:` (`HDMI LOST:` when it drops), to catch the culprit
+
+### Sleep and wake (Linux)
+**😴 Sleep** (Player tab) pauses everything and suspends the media center, now or in 30 minutes / 1 hour / 2 hours. While
+it's out, the screen buttons turn into a night sky with **⏰ Wake up!**. Anything streaming from that machine (Sunshine)
+stops with it.
+
+One-time setup, on the media center, as the user who's logged in on the TV:
+
+    curl -fsSL https://raw.githubusercontent.com/jasondoss/yt-buddy/main/agent/enable-sleep.sh | sudo bash
+
+It lets that user suspend without a password (a polkit rule, in case the agent wasn't started from the desktop) and turns
+on Wake-on-LAN for the wired card, at boot and before every sleep. `| sudo bash -s -- --undo` removes it.
+⚙ → Media center → **Sleep & wake** shows whether each piece is ready.
+
+- Waking uses Wake-on-LAN. YT Buddy learns the media center's MAC address while it's up, then sends the packet every
+  2 seconds for a minute and a half
+- **On another network (VLAN)?** Routers don't usually pass those packets on. Put a webhook that sends the packet from the
+  media center's own network in **Wake-up helper**; YT Buddy POSTs `{"action": "wake", "host": …, "mac": …, "broadcast": …}`
+  to it. In Home Assistant that's the Wake on LAN integration plus an automation with a webhook trigger
+- After waking, the agent puts the TV's sound back on HDMI if it slipped, and everything stays paused until you say so
 
 ## Media center agent (Windows)
 A small Python program on the media center PC that YT Buddy talks to. In PowerShell on that PC (no admin needed;
@@ -172,6 +193,10 @@ After editing `env`: `systemctl restart yt-buddy`. Logs: `journalctl -u yt-buddy
 | GET | /api/mc/status | – (which screen is in front, what VLC is playing) |
 | POST | /api/mc/focus/{youtube,yttv,movies} | – (bring that screen to the front; pauses YouTube for the others) |
 | POST | /api/mc/panic | – (🙈 pause YouTube and the movie) |
+| POST | /api/mc/sleep | `{"minutes": 0}` (😴 0 = now) |
+| POST | /api/mc/sleep/cancel | – (drop the sleep timer) |
+| POST | /api/mc/wake | – (⏰ Wake-on-LAN, plus the helper if there is one) |
+| GET / POST | /api/mc/wake-config | `{"url": "http://…/api/webhook/…"}` (the wake-up helper) |
 | GET | /api/mc/movies[?refresh=true] | – |
 | POST | /api/mc/play | `{"id": "…", "from_start": false}` or `{"surprise": true}` |
 | POST | /api/mc/vlc/{toggle,play,pause,stop,seek,skip,volume,subtitle,audio,fullscreen} | `{"val": 30}` |

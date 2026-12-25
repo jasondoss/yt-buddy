@@ -456,6 +456,28 @@
   .mc-row { display: flex; gap: 8px; } .mc-row .panic { flex: 1; }
   #soundBtn.lost { color: var(--warn); border-color: var(--warn); animation: hush 1.6s ease-in-out infinite; }
   @keyframes hush { 50% { box-shadow: 0 0 12px rgba(255,180,60,.45); } }
+  /* 😴 sleep & wake */
+  #sleepBtn.set { color: #c4b5fd; border-color: #4c3a8a; }
+  .night { position: relative; overflow: hidden; border-radius: 10px; padding: 26px 14px 16px; text-align: center; border: 1px solid #2b2f55;
+    background: radial-gradient(1px 1px at 12% 22%, #fff, transparent), radial-gradient(1px 1px at 28% 60%, #cdd6ff, transparent),
+      radial-gradient(1.5px 1.5px at 44% 16%, #fff, transparent), radial-gradient(1px 1px at 63% 42%, #cdd6ff, transparent),
+      radial-gradient(1.5px 1.5px at 90% 58%, #fff, transparent), radial-gradient(1px 1px at 78% 12%, #fff, transparent),
+      linear-gradient(#0b1030, #1a1b46); }
+  .night .moon { position: absolute; right: 16px; top: 12px; font-size: 26px; }
+  .night .bed { font-size: 44px; line-height: 1; display: inline-block; animation: snore 3.6s ease-in-out infinite; }
+  .night.up .bed { animation: rattle .22s linear infinite; }
+  .night .who { font-weight: 700; margin-top: 8px; color: #e6e8ff; } .night .sub { font-size: 12.5px; color: #a9b0e0; margin: 3px 0 12px; line-height: 1.4; }
+  .night button { width: 100%; }
+  .night .z { position: absolute; left: 54%; top: 34px; color: #a9b0e0; font-weight: 800; opacity: 0; animation: zzz 3.6s ease-out infinite; pointer-events: none; }
+  .night .z:nth-of-type(2) { animation-delay: 1.2s; } .night .z:nth-of-type(3) { animation-delay: 2.4s; }
+  .night.up .z { display: none; }
+  @keyframes snore { 50% { transform: scale(1.07) translateY(-2px); } }
+  @keyframes rattle { 0%, 100% { transform: rotate(-9deg); } 50% { transform: rotate(9deg); } }
+  @keyframes zzz { 0% { opacity: 0; transform: translate(0, 10px) scale(.6); } 30% { opacity: .9; } 100% { opacity: 0; transform: translate(34px, -34px) scale(1.5) rotate(14deg); } }
+  .nap-opts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; }
+  .sw-line { display: flex; gap: 8px; margin: 5px 0; font-size: 12.5px; line-height: 1.4; } .sw-line span:first-child { flex: 0 0 18px; }
+  .cmd-copy { display: block; width: 100%; text-align: left; font: 11px/1.45 ui-monospace, monospace; word-break: break-all; white-space: normal; margin: 6px 0; }
+  @media (prefers-reduced-motion: reduce) { .night .bed, .night .z { animation: none; } }
   .note-fly { position: fixed; pointer-events: none; font-size: 22px; z-index: 99; animation: notefly 1.4s ease-out forwards; }
   @keyframes notefly { to { transform: translate(var(--dx), -140px) rotate(var(--rot)); opacity: 0; } }
   .mv-tools { display: flex; gap: 8px; } .mv-tools input { flex: 1; }
@@ -748,7 +770,7 @@
       <div class="sec-h"><h2>On the big screen</h2><span id="scrHost" class="muted small"></span></div>
       <div id="scrBtns" class="scr-btns"></div>
       <div id="scrOff" class="mc-off hidden"></div>
-      <div class="mc-row"><button id="panicBtn" class="panic mc">🙈 Pause everything</button><button id="soundBtn" class="panic mc hidden">🔊 Fix sound</button></div>
+      <div class="mc-row"><button id="panicBtn" class="panic mc">🙈 Pause everything</button><button id="soundBtn" class="panic mc hidden">🔊 Fix sound</button><button id="sleepBtn" class="panic mc hidden">😴 Sleep</button></div>
     </div>
     <div class="card" id="ytCard">
       <div id="idle" class="idle">Nothing playing yet. Paste a link below to start something.</div>
@@ -877,6 +899,7 @@
         <div class="row mt"><button id="mcSave" class="primary">Connect</button></div>
         <div id="mcMsg" class="small muted mt"></div>
         <div id="mcMap" class="mt hidden"></div>
+        <div id="mcSleep" class="mt hidden"></div>
       </div>
       <div class="card">
         <h2>TV connection</h2>
@@ -938,10 +961,10 @@ function render() {
   $("remoteView").classList.toggle("hidden", !S.paired);
 
   const pill = $("pill");
-  pill.className = "pill " + (S.connected ? "on" : S.paired ? "wait" : "") + (!S.connected && S.reconnecting ? " retry" : "")
+  pill.className = "pill " + (S.connected ? "on" : S.paired ? "wait" : "") + (!S.connected && S.reconnecting && !(MC && (MC.asleep || MC.dozing)) ? " retry" : "")
     + (Date.now() < yayUntil ? " yay" : "");
   $("pillText").textContent = S.connected ? (Date.now() < yayUntil ? "🔌 Back!" : (S.screen_name || "Connected"))
-    : S.reconnecting ? "Reconnecting…" : S.paired ? "Connecting…" : "Not paired";
+    : MC && (MC.asleep || MC.dozing) ? "😴 Asleep" : S.reconnecting ? "Reconnecting…" : S.paired ? "Connecting…" : "Not paired";
   pill.title = S.error || "";
   $("gear").classList.toggle("hidden", !S.paired);
   if ($("connInfo")) $("connInfo").textContent = S.connected ? `Connected to ${S.screen_name || "the TV"}.`
@@ -2367,11 +2390,15 @@ mcPoll();
 function drawScreens() {
   $("scrCard").classList.toggle("hidden", !mcOn);
   if (!mcOn) return;
-  const off = !MC.online;
-  $("scrOff").classList.toggle("hidden", !off);
+  const off = !MC.online, night = drawNight();
+  noteMorning();
+  $("panicBtn").parentElement.classList.toggle("hidden", night);
+  $("scrOff").classList.toggle("hidden", !off || night);
   $("scrOff").textContent = off ? `⚠ ${MC.error || "Can't reach the media center"}` : "";
   $("scrHost").textContent = MC.hostname || "";
   drawSound(off);
+  drawSleepBtn(off);
+  if (night) return;
   const list = MC.screens || [];
   const key = JSON.stringify(list.map(s => [s.name, s.front, s.running, s.label, s.muted])) + off;
   if ($("scrBtns")._k === key) return;
@@ -2379,6 +2406,126 @@ function drawScreens() {
   $("scrBtns").innerHTML = list.map(s => `<button class="scr-btn mc${s.front ? " on" : ""}${s.running ? "" : " off"}" data-scr="${esc(s.name)}" ${off ? "disabled" : ""}>
     <span class="ic">${esc(s.icon || "🖥️")}</span>${esc(s.label)}<span class="st">${s.front ? "on screen" : !s.running ? "not open" : s.muted ? "muted 🔇" : "ready"}</span></button>`).join("");
 }
+// ---------- 😴 sleep & ⏰ wake ----------
+const NIGHTY = ["😴 Night night. Don't let the bedbugs byte.", "😴 Tucked in. Lights out.", "😴 Shhh. It's counting electric sheep.", "😴 Off to dreamland. No snacks in bed."];
+const MORNING = ["☀️ It's alive!", "☀️ Good morning, sleepyhead!", "☀️ Up and at 'em!", "☀️ Five more minutes? Nope."];
+const GRUMPY = ["Dreaming in 1080p", "Snoring at 60 fps", "Defragmenting its dreams", "Do not disturb. Drooling on the keyboard"];
+const ALARM = ["Shaking the bed…", "Opening the curtains…", "Banging pots and pans…", "Waving coffee under its nose…", "Releasing the rooster… 🐓"];
+const napLen = s => s < 90 ? "a power nap" : s < 5400 ? `${Math.round(s / 60)} minutes` : `${(s / 3600).toFixed(s < 36000 ? 1 : 0).replace(/\.0$/, "")} hours`;
+const clock = t => new Date(t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+let nightKey = "", nightLine = "";
+
+/** The screen buttons give way to a night sky while the media center is asleep (or being woken). True = it's night. */
+function drawNight() {
+  const w = MC && !MC.online && MC.waking, asleep = !!(MC && (MC.asleep || MC.dozing));
+  const gone = !!(MC && !MC.online && MC.can_wake && !asleep);  // off or unreachable, but we know its network card
+  if (!w && !asleep) {
+    nightKey = "";
+    if (gone && !$("wakeAnyway")) $("scrOff").insertAdjacentHTML("afterend", '<button id="wakeAnyway" class="panic mc">⏰ Try waking it</button>');
+    if (gone) $("wakeAnyway").onclick = wakeUp; else $("wakeAnyway")?.remove();
+    return false;
+  }
+  $("wakeAnyway")?.remove();
+  const host = MC.hostname || "The media center", ringing = w && !w.failed;
+  const phase = ringing ? "up" : w ? "failed" : MC.dozing ? "dozing" : "asleep";
+  const beat = ringing ? Math.floor((Date.now() / 1000 - w.since) / 6) : 0;
+  const key = [phase, beat, MC.since, w && w.failed].join("|");
+  if (key === nightKey) return true;
+  if (!nightKey.startsWith("asleep") && phase === "asleep") nightLine = pick(GRUMPY);
+  nightKey = key; $("scrBtns")._k = "";
+  const sub = { up: ALARM[beat % ALARM.length], failed: `${w && w.failed}`, dozing: "Brushing its teeth…",
+    asleep: `${nightLine}${MC.since ? ` · since ${clock(MC.since)}` : ""}` }[phase];
+  const who = { up: `Waking ${host}`, failed: `${host} won't get up`, dozing: `${host} is nodding off`, asleep: `${host} is asleep` }[phase];
+  $("scrBtns").innerHTML = `<div class="night${ringing ? " up" : ""}" style="grid-column:1/-1"><span class="moon">${ringing ? "🌅" : "🌙"}</span>
+    <span class="bed">${{ up: "⏰", failed: "🛌", dozing: "🥱", asleep: "😴" }[phase]}</span><b class="z">z</b><b class="z">Z</b><b class="z">Z</b>
+    <div class="who">${esc(who)}</div><div class="sub">${esc(sub)}</div>
+    ${phase === "asleep" || phase === "failed" ? `<button id="wakeBtn" class="mc primary">⏰ ${phase === "failed" ? "Try again" : "Wake up!"}</button>` : ""}</div>`;
+  if ($("wakeBtn")) $("wakeBtn").onclick = wakeUp;
+  return true;
+}
+async function wakeUp() {
+  try { await api("/api/mc/wake", {}); MC = { ...MC, waking: { since: Date.now() / 1000 } }; drawScreens(); }
+  catch (e) { toast(e.message); }
+}
+/** Say good morning once, whoever or whatever woke it. */
+function noteMorning() {
+  const n = MC && MC.online && MC.sleep && MC.sleep.nap;
+  if (!n || Number(localStorage.mcWoke || 0) >= n.woke_at) return;
+  localStorage.mcWoke = n.woke_at;
+  if (MC.time - n.woke_at < 180) toast(`${pick(MORNING)} Slept ${napLen(n.slept)}.`);
+}
+let sleepErr = 0;
+function drawSleepBtn(off) {
+  const z = MC && MC.sleep, b = $("sleepBtn");
+  const old = MC && MC.online && MC.os === "linux" && !z;  // agent from before v16: the button explains what it needs
+  b.classList.toggle("hidden", off || !(z ? z.supported : old));
+  if (off || !z) { b.textContent = "😴 Sleep"; return; }
+  const left = z.at ? Math.max(0, z.at - MC.time) : 0;
+  b.classList.toggle("set", !!z.at);
+  b.textContent = z.at ? `😴 in ${left > 90 ? `${Math.ceil(left / 60)}m` : `${Math.round(left)}s`}` : "😴 Sleep";
+  if (z.error && z.error.time > sleepErr) {
+    if (MC.time - z.error.time < 60) toast(`😳 ${z.error.why}`);
+    sleepErr = z.error.time;
+  }
+}
+$("sleepBtn").onclick = () => {
+  const z = MC && MC.sleep, host = esc((MC && MC.hostname) || "the media center");
+  if (!z) { toast("Sleep needs a newer agent: ⚙ → Media center → Update agent"); return; }
+  const locked = z.can && !/^(yes|inhibit)/.test(z.can);
+  openSheet(`<div class="sheet-title">😴 Tuck <b>${host}</b> in?</div>
+    <p class="small muted" style="margin-top:-6px">Everything gets paused, then it's lights out. Any other TV streaming from it goes dark too.</p>
+    ${locked ? `<p class="small" style="color:var(--warn)">It needs a one-time setup first: ⚙ → Media center → Sleep & wake.</p>` : ""}
+    ${z.at ? `<p class="small">⏲ Bedtime is ${clock(z.at)}.</p>` : ""}
+    <div class="menu-list"><button data-nap="0" class="primary">🌙 Sleep now</button></div>
+    <div class="nap-opts"><button data-nap="30">30 min</button><button data-nap="60">1 hour</button><button data-nap="120">2 hours</button></div>
+    ${z.at ? `<div class="row mt"><button id="napNo">☕ Never mind, stay up</button></div>` : ""}`);
+  $("sheetBox").querySelectorAll("[data-nap]").forEach(b => b.onclick = async () => {
+    const min = Number(b.dataset.nap); closeSheet();
+    try {
+      const r = await api("/api/mc/sleep", { minutes: min });
+      if (min) { MC = { ...MC, sleep: { ...z, at: r.at } }; toast(`⏲ Bedtime in ${min < 60 ? `${min} minutes` : min === 60 ? "an hour" : `${min / 60} hours`}. No arguing.`); }
+      else { MC = { ...MC, dozing: true }; toast(pick(NIGHTY)); }
+      drawScreens();
+    } catch (e) { toast(e.message); }
+  });
+  if ($("napNo")) $("napNo").onclick = async () => {
+    closeSheet();
+    try { await api("/api/mc/sleep/cancel", {}); MC = { ...MC, sleep: { ...z, at: null } }; toast("☕ Staying up. Somebody made coffee."); drawScreens(); } catch (e) { toast(e.message); }
+  };
+};
+// ⚙ → Media center → Sleep & wake: what's ready, what isn't, and the one command that fixes it
+const SLEEP_CMD = "curl -fsSL https://raw.githubusercontent.com/jasondoss/yt-buddy/main/agent/enable-sleep.sh | sudo bash";
+async function drawSleepSettings() {
+  const box = $("mcSleep"), z = MC && MC.sleep;
+  let c = null;
+  try { c = await api("/api/mc/wake-config"); } catch {}
+  if (!c || !MC?.enabled || (MC.online && !(z && z.supported)) || (!MC.online && !c.net)) { box.classList.add("hidden"); return; }
+  const net = (MC.online && MC.net) || c.net || {}, host = esc(MC.hostname || net.hostname || "it");
+  const line = (ok, text) => `<div class="sw-line"><span>${ok === true ? "✅" : ok === false ? "⚠️" : "❔"}</span><span>${text}</span></div>`;
+  const canOk = !z ? null : z.can === "yes" || z.can.startsWith("inhibit") ? true : z.can ? false : null;
+  const wolOk = net.wol == null ? null : net.wol;
+  box.innerHTML = `<div class="small" style="font-weight:600;margin-bottom:4px">😴 Sleep & wake</div>` +
+    line(canOk, canOk ? `${host} can be put to sleep` : z && z.can === "na" ? `${host} says it can't suspend` : canOk === false ? `${host} wants a password to sleep` : `Can't tell if ${host} may sleep right now`) +
+    line(wolOk, wolOk ? `Listening for wake-up packets${net.mac ? ` <span class="muted">(${esc(net.mac)})</span>` : ""}` : wolOk === false ? "Wake-on-LAN is off, so only its power button can wake it" : "Can't tell if Wake-on-LAN is on") +
+    (net.wired === false ? line(false, "It's on Wi-Fi, which rarely wakes up. A cable is the way to go") : "") +
+    (canOk === false || wolOk === false ? `<div class="small muted" style="margin-top:6px">Run this once on ${host} (tap to copy):</div><button type="button" class="cmd-copy" id="swCmd">${esc(SLEEP_CMD)}</button>` : "") +
+    line(c.neighbors === false ? !!c.helper || false : c.neighbors, c.neighbors ? "YT Buddy is on the same network, so it can wake it directly"
+      : c.neighbors === false ? (c.helper ? "Different network, but there's a wake-up helper" : "YT Buddy is on a different network. Routers don't usually pass wake-up packets, so it may need a helper")
+      : "Can't tell which network it's on yet") +
+    `<details class="small" ${c.neighbors === false ? "open" : ""}><summary class="muted">Wake-up helper (optional)</summary>
+      <p class="muted" style="margin:6px 0">A webhook on ${host}'s own network, such as a Home Assistant automation that sends the wake-up packet. YT Buddy calls it with <code>{"mac": "…"}</code>.</p>
+      <input id="swUrl" type="text" autocomplete="off" placeholder="http://<home assistant>:8123/api/webhook/<name>" value="${esc(c.helper)}">
+      <div class="row mt"><button id="swSave">Save helper</button></div></details>`;
+  box.classList.remove("hidden");
+  if ($("swCmd")) $("swCmd").onclick = async () => {
+    try { await navigator.clipboard.writeText(SLEEP_CMD); toast("📋 Copied"); }
+    catch { const r = document.createRange(); r.selectNodeContents($("swCmd")); getSelection().removeAllRanges(); getSelection().addRange(r); toast("Selected. Copy it from here"); }
+  };
+  $("swSave").onclick = async () => {
+    try { await api("/api/mc/wake-config", { url: $("swUrl").value }); toast($("swUrl").value.trim() ? "🐓 Rooster hired." : "Helper removed."); drawSleepSettings(); } catch (e) { toast(e.message); }
+  };
+}
+
 const SHUSH = ["YouTube paused. 🤫", "Shh, YouTube. Movie time. 🤫", "YouTube's been told to hush. 🤐"];
 const pick = a => a[Math.floor(Math.random() * a.length)];
 const YTTV_WAIT = ["📺 YouTube TV paused. It'll wait for you.", "📺 Live TV on hold. The DVR's got it.", "📺 Paused the TV. Nobody spoil anything."];
@@ -2719,10 +2866,12 @@ async function drawMcSettings() {
   $("mcKey").placeholder = c.has_key ? "•••••• (saved; type a new one to change it)" : "Agent key (install.ps1 shows it)";
   await mcPoll();
   drawMcStatus();
+  drawSleepSettings();
 }
 function drawMcStatus() {
   const msg = $("mcMsg");
   if (!MC?.enabled) { msg.textContent = "Not set up yet."; $("mcMap").classList.add("hidden"); return; }
+  if (MC.asleep) { msg.textContent = `😴 ${MC.hostname || "The media center"} is asleep.`; $("mcMap").classList.add("hidden"); return; }
   if (!MC.online) { msg.innerHTML = `<span class="neg">⚠ ${esc(MC.error || "Can't reach it")}</span>`; $("mcMap").classList.add("hidden"); return; }
   msg.innerHTML = `✅ Connected to <b>${esc(MC.hostname || "the media center")}</b> · agent v${MC.version}` +
     (MC.agent_update ? ` <button id="mcUpd" class="updpill" style="margin-left:6px">↑ Update agent to v${MC.bundled_version}</button>` : "");

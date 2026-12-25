@@ -5,6 +5,7 @@ It answers a handful of HTTP endpoints on your LAN:
   - your movie folder(s), with posters, progress and "continue watching"; pick them from YT Buddy (📁 browses
     browse_roots, /mnt and /media on Linux)
   - VLC: play a movie fullscreen, pause, seek, volume, subtitles, audio track
+  - 😴 suspend this machine, now or on a timer (Linux), and what YT Buddy needs to know to wake it up again
 
 Every request needs the X-Agent-Key header from config.json (the installer makes one for you).
 Run it:  Windows: pythonw mc_agent.py   (install.ps1 sets it to start at logon)
@@ -43,7 +44,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-VERSION = 15  # bump when this file changes, so YT Buddy offers to push the new one
+VERSION = 16  # bump when this file changes, so YT Buddy offers to push the new one
 
 HERE = Path(__file__).resolve().parent
 CONFIG_FILE = Path(os.environ.get("MC_AGENT_CONFIG", HERE / "config.json"))
@@ -1097,6 +1098,185 @@ def audio_summary() -> Optional[dict]:
             "last_drop": last}
 
 
+# ---------------------------------------------------------------- 😴 sleep (Linux: suspend through systemd-logind)
+# logind decides whether we may: the person logged in at the TV can suspend without a password, but an agent that was
+# started over SSH can't. agent/enable-sleep.sh (run once with sudo) settles both that and Wake-on-LAN.
+SLEEP: dict[str, Any] = {"at": None, "error": None, "nap": None, "last_ok": None}
+FAKE_SLEEP: dict[str, Any] = {"can": "yes", "calls": 0, "slept": 0.0}  # tests
+SLEEP_SETUP = "One-time setup needed: ⚙ → Media center → Sleep & wake"
+
+
+def _logind(method: str, *args: str, timeout: float = 5) -> tuple[int, str]:
+    try:
+        r = subprocess.run(["gdbus", "call", "--system", "--dest", "org.freedesktop.login1", "--object-path",
+                            "/org/freedesktop/login1", "--method", f"org.freedesktop.login1.Manager.{method}", *args],
+                           capture_output=True, text=True, timeout=timeout)
+        return r.returncode, (r.stdout if r.returncode == 0 else r.stderr or r.stdout).strip()
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 1, str(e)
+
+
+_can: dict[str, Any] = {"at": 0.0, "v": ""}
+
+
+def can_sleep(fresh: bool = False) -> str:
+    """logind's own answer: yes, challenge (wants a password), no, na (this machine can't), inhibited /
+    inhibitor-blocked (a program asked it to stay up). "" when we couldn't ask."""
+    if IS_WIN:
+        return ""
+    if FAKE:
+        return FAKE_SLEEP["can"]
+    if fresh or time.monotonic() - _can["at"] > 30:
+        rc, out = _logind("CanSuspend")
+        m = re.search(r"'([\w-]+)'", out) if rc == 0 else None
+        _can.update(at=time.monotonic(), v=m.group(1) if m else "")
+    return _can["v"]
+
+
+def _stay_awake_list() -> list[str]:
+    """Who's holding a "don't sleep" lock right now."""
+    rc, out = _logind("ListInhibitors")
+    if rc != 0:
+        return []
+    # tuples of (what, who, why, mode, uid, pid)
+    rows = re.findall(r"\('([^']*)', (?:'([^']*)'|\"([^\"]*)\"), (?:'[^']*'|\"[^\"]*\"), '([\w-]+)', ", out)
+    return sorted({a or b for what, a, b, mode in rows if "sleep" in what.split(":") and mode.startswith("block")})
+
+
+def why_not(can: str) -> Optional[str]:
+    """What to tell you when logind won't let us suspend (None = go ahead)."""
+    if can == "yes":
+        return None
+    if can.startswith("challenge"):
+        return f"{socket.gethostname()} wants a password before it'll sleep. {SLEEP_SETUP}"
+    if can.startswith("inhibit"):
+        who = _stay_awake_list() if not FAKE else []
+        return f"{', '.join(who) or 'Something'} is keeping {socket.gethostname()} awake. Close it and try again"
+    if can == "na":
+        return f"{socket.gethostname()} says it doesn't know how to suspend"
+    if can == "no":
+        return f"{socket.gethostname()} isn't allowed to suspend from here. {SLEEP_SETUP}"
+    return "Couldn't ask the system about sleeping (is gdbus installed?)"
+
+
+def _slept_total() -> float:
+    """Seconds this machine has spent suspended since it booted: one clock keeps counting in its sleep, one doesn't."""
+    if FAKE:
+        return FAKE_SLEEP["slept"]
+    return time.clock_gettime(time.CLOCK_BOOTTIME) - time.clock_gettime(time.CLOCK_MONOTONIC)
+
+
+def _hush() -> None:
+    """Pause whatever's playing, so nothing blares at 3am when it wakes up. Movies remember their spot."""
+    st = VLC_.status()
+    if st and st.get("state") == "playing":
+        if VLC_.current and st.get("length"):
+            WATCHED.note(VLC_.current, st["time"], st["length"], force=True)
+        VLC_.call("pl_forcepause")
+    media_pause()
+
+
+def go_to_sleep() -> bool:
+    SLEEP.update(at=None, error=None)
+    try:
+        _hush()
+        time.sleep(0.3)  # players let go of their "stay awake" locks
+    except Exception:
+        log.exception("pausing before sleep")
+    no = why_not(can_sleep(fresh=True))
+    if not no:
+        log.info("Sleep: good night")
+        SLEEP["last_ok"] = (audio_summary() or {}).get("hdmi")
+        if FAKE:
+            FAKE_SLEEP["calls"] += 1
+            return True
+        rc, out = _logind("Suspend", "false", timeout=30)
+        if rc == 0:
+            return True
+        no = f"Couldn't suspend: {out[-200:]}"
+    log.warning("Sleep: %s", no)
+    SLEEP["error"] = {"time": time.time(), "why": no}
+    return False
+
+
+def _woke(slept: float) -> None:
+    """Morning! Works however it was put to sleep or woken (YT Buddy, the power button, a menu)."""
+    log.info("Sleep: awake again after %d minutes", slept / 60)
+    SLEEP.update(nap={"slept": round(slept), "woke_at": time.time()}, at=None, error=None)
+    if FAKE:
+        return
+    WIN._run("xset", "s", "reset")
+    was_hdmi = SLEEP["last_ok"]
+    SLEEP["last_ok"] = None
+    if was_hdmi is False:
+        return  # it wasn't on the TV before the nap either: leave it alone
+    for _ in range(4):  # the TV takes a moment to say hello over HDMI
+        time.sleep(3)
+        st = audio_state()
+        if not st.get("ok") or not st.get("card"):
+            continue
+        if not st["hdmi"]:
+            log.info("Sleep: the sound woke up on the wrong side of the bed; putting it back on the TV")
+            fix_audio()
+
+
+def _watch_sleep() -> None:
+    if IS_WIN:
+        return
+    before = _slept_total()
+    while True:
+        time.sleep(0.05 if FAKE else 0.5)
+        try:
+            now = _slept_total()
+            if now - before > 2:
+                before, nap = now, now - before
+                threading.Thread(target=_woke, args=(nap,), daemon=True).start()
+                SLEEP["at"] = None  # a timer that ran out while we were out has had its wish
+                continue
+            before = now
+            if SLEEP["at"] and time.time() >= SLEEP["at"]:
+                go_to_sleep()
+        except Exception:
+            log.exception("sleep watch")
+
+
+_net: dict[str, Any] = {"at": 0.0, "v": None}
+
+
+def net_info() -> Optional[dict]:
+    """The network card YT Buddy reaches us on: what a wake-up packet needs (its MAC and network), and whether the
+    card is set to listen for one. YT Buddy remembers this for when we're asleep and can't answer."""
+    if IS_WIN:
+        return None
+    if _net["v"] and time.monotonic() - _net["at"] < 20:
+        return _net["v"]
+    try:
+        import fcntl
+        import struct
+        rows = [ln.split() for ln in Path("/proc/net/route").read_text().splitlines()[1:]]
+        routes = sorted((int(r[6]), r[0]) for r in rows if r[1] == "00000000" and r[7] == "00000000")
+        if not routes:
+            return None
+        dev = routes[0][1]
+        base = Path("/sys/class/net") / dev
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            ask = lambda what: socket.inet_ntoa(fcntl.ioctl(s.fileno(), what, struct.pack("256s", dev[:15].encode()))[20:24])
+            ip, mask = ask(0x8915), ask(0x891B)  # SIOCGIFADDR, SIOCGIFNETMASK
+        try:  # the kernel's "may this card wake the machine" switch, which is what `ethtool -s <card> wol g` flips
+            wol = (base / "device/power/wakeup").read_text().strip() == "enabled"
+        except OSError:
+            wol = None
+        _net.update(at=time.monotonic(), v={"dev": dev, "mac": (base / "address").read_text().strip(), "ip": ip,
+                                            "mask": mask, "wired": not (base / "wireless").exists(), "wol": wol})
+    except (OSError, ValueError, IndexError):
+        log.debug("net info", exc_info=True)
+    return _net["v"]
+
+
+def sleep_summary() -> dict:
+    return {"supported": not IS_WIN, "can": can_sleep(), "at": SLEEP["at"], "error": SLEEP["error"], "nap": SLEEP["nap"]}
+
+
 def apply_mutes(front: str) -> None:
     """Whatever's on screen gets sound; the other screens in mute_hidden get hushed."""
     wins = None if IS_WIN else WIN.windows()
@@ -1436,6 +1616,7 @@ async def lifespan(_app):
     threading.Thread(target=_start_screens, daemon=True).start()
     threading.Thread(target=_poll_progress, daemon=True).start()
     threading.Thread(target=_watch_audio, daemon=True).start()
+    threading.Thread(target=_watch_sleep, daemon=True).start()
     threading.Thread(target=scan, daemon=True).start()
     log.info("YT Buddy agent v%s listening on port %s (%s)", VERSION, CFG["port"], "Windows" if IS_WIN else "Linux")
     yield
@@ -1474,7 +1655,8 @@ def status():
             movie["title"], movie["year"] = clean_title(vlc.get("file") or vlc["title"])
     return {"version": VERSION, "hostname": os.environ.get("COMPUTERNAME") or socket.gethostname(),
             "os": "windows" if IS_WIN else "linux", "front": front_screen(wins),
-            "screens": screens_out(wins), "vlc": movie or vlc, "audio": audio_summary(), "time": time.time()}
+            "screens": screens_out(wins), "vlc": movie or vlc, "audio": audio_summary(),
+            "sleep": sleep_summary(), "net": net_info(), "time": time.time()}
 
 
 @app.get("/windows", dependencies=[Depends(auth)])
@@ -1680,6 +1862,33 @@ def audio():
 def audio_fix():
     """🔊 Put the sound back on the TV: card profile to HDMI, HDMI to the default output."""
     return fix_audio()
+
+
+class SleepBody(BaseModel):
+    minutes: float = 0  # 0 = now (a second from now, so this answer gets out first)
+
+
+@app.post("/sleep", dependencies=[Depends(auth)])
+def sleep_now(b: SleepBody):
+    """😴 Suspend now, or in so many minutes. Everything gets paused first."""
+    if IS_WIN:
+        raise HTTPException(409, "Sleep is for the Linux media center")
+    if not 0 <= b.minutes <= 24 * 60:
+        raise HTTPException(400, "Between now and a day from now, please")
+    can = can_sleep(fresh=True)
+    if not can.startswith("inhibit"):  # those may be gone once everything's paused; go_to_sleep looks again
+        no = why_not(can)
+        if no:
+            raise HTTPException(409, no)
+    SLEEP.update(at=time.time() + (b.minutes * 60 or 1), error=None)
+    log.info("Sleep: %s", f"in {b.minutes:g} minutes" if b.minutes else "now")
+    return {"ok": True, **sleep_summary()}
+
+
+@app.post("/sleep/cancel", dependencies=[Depends(auth)])
+def sleep_cancel():
+    SLEEP["at"] = None
+    return {"ok": True, **sleep_summary()}
 
 
 # ---------------------------------------------------------------- self-update (YT Buddy pushes its copy of this file)
